@@ -50,6 +50,8 @@ type VirtualKeyResourceModel struct {
 	Budgets         []VKBudgetModel         `tfsdk:"budgets"`
 	RateLimit       *VKRateLimitModel       `tfsdk:"rate_limit"`
 	CalendarAligned types.Bool              `tfsdk:"calendar_aligned"`
+
+	DisableContentLogging types.Bool `tfsdk:"disable_content_logging"`
 }
 
 type VKProviderConfigModel struct {
@@ -257,6 +259,14 @@ func (r *VirtualKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
 			},
+			"disable_content_logging": schema.BoolAttribute{
+				MarkdownDescription: "Whether request and response content of this key's traffic is kept out of every " +
+					"sink: the log store and observability plugins such as OpenTelemetry. `true` drops the content, " +
+					"`false` keeps it in the log store (each observability plugin keeps its own setting). " +
+					"Unset (the default) inherits the global `disable_content_logging` of the Bifrost client config.",
+				Description: "Keep this key's request and response content out of logs and traces; unset inherits the global setting.",
+				Optional:    true,
+			},
 		},
 	}
 }
@@ -400,6 +410,10 @@ func vkModelToCreateRequest(m VirtualKeyResourceModel) bifrostclient.CreateVirtu
 		v := m.IsActive.ValueBool()
 		req.IsActive = &v
 	}
+	if !m.DisableContentLogging.IsNull() && !m.DisableContentLogging.IsUnknown() {
+		v := m.DisableContentLogging.ValueBool()
+		req.DisableContentLogging = &v
+	}
 	if !m.TeamID.IsNull() && !m.TeamID.IsUnknown() && m.TeamID.ValueString() != "" {
 		v := m.TeamID.ValueString()
 		req.TeamID = &v
@@ -432,6 +446,13 @@ func vkModelToUpdateRequest(m VirtualKeyResourceModel) bifrostclient.UpdateVirtu
 	if !m.IsActive.IsNull() && !m.IsActive.IsUnknown() {
 		v := m.IsActive.ValueBool()
 		req.IsActive = &v
+	}
+
+	// Always sent: null (attribute removed from the configuration) makes the key inherit the
+	// global setting again.
+	if !m.DisableContentLogging.IsNull() && !m.DisableContentLogging.IsUnknown() {
+		v := m.DisableContentLogging.ValueBool()
+		req.DisableContentLogging = &v
 	}
 
 	// team_id and customer_id are always sent so a removed config attribute
@@ -538,6 +559,8 @@ func vkResponseToModel(apiResp *bifrostclient.VirtualKeyResponse, prior *Virtual
 		Description:     types.StringValue(apiResp.Description),
 		IsActive:        types.BoolValue(apiResp.IsActive),
 		CalendarAligned: types.BoolValue(apiResp.CalendarAligned),
+
+		DisableContentLogging: types.BoolPointerValue(apiResp.DisableContentLogging),
 	}
 
 	if apiResp.Value != "" {

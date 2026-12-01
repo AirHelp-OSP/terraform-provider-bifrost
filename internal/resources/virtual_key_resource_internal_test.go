@@ -126,3 +126,53 @@ func TestApiRespToKeyIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestVKModelToCreateRequest_DisableContentLogging(t *testing.T) {
+	unset, err := json.Marshal(vkModelToCreateRequest(VirtualKeyResourceModel{DisableContentLogging: types.BoolNull()}))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(unset), "disable_content_logging") {
+		t.Errorf("create payload must omit disable_content_logging when unset (inherit), got %s", unset)
+	}
+
+	set, err := json.Marshal(vkModelToCreateRequest(VirtualKeyResourceModel{DisableContentLogging: types.BoolValue(true)}))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(set), `"disable_content_logging":true`) {
+		t.Errorf("create payload must carry disable_content_logging=true, got %s", set)
+	}
+}
+
+func TestVKModelToUpdateRequest_DisableContentLogging(t *testing.T) {
+	cases := map[string]struct {
+		in   types.Bool
+		want string
+	}{
+		"unset clears to inherit": {types.BoolNull(), `"disable_content_logging":null`},
+		"true":                    {types.BoolValue(true), `"disable_content_logging":true`},
+		"false":                   {types.BoolValue(false), `"disable_content_logging":false`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body, err := json.Marshal(vkModelToUpdateRequest(VirtualKeyResourceModel{DisableContentLogging: tc.in}))
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if !strings.Contains(string(body), tc.want) {
+				t.Errorf("update payload must contain %s, got %s", tc.want, body)
+			}
+		})
+	}
+}
+
+func TestVKResponseToModel_DisableContentLogging(t *testing.T) {
+	if m := vkResponseToModel(&bifrostclient.VirtualKeyResponse{}, nil); !m.DisableContentLogging.IsNull() {
+		t.Errorf("missing disable_content_logging must map to null (inherit), got %v", m.DisableContentLogging)
+	}
+	v := true
+	if m := vkResponseToModel(&bifrostclient.VirtualKeyResponse{DisableContentLogging: &v}, nil); !m.DisableContentLogging.ValueBool() {
+		t.Errorf("disable_content_logging=true must map to true, got %v", m.DisableContentLogging)
+	}
+}

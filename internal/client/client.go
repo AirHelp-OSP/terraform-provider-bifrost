@@ -365,6 +365,8 @@ type VirtualKeyResponse struct {
 	Budgets         []VKBudget                 `json:"budgets,omitempty"`
 	RateLimit       *VKRateLimit               `json:"rate_limit,omitempty"`
 	CalendarAligned bool                       `json:"calendar_aligned"`
+	// DisableContentLogging is nil when the key inherits the global setting.
+	DisableContentLogging *bool `json:"disable_content_logging,omitempty"`
 }
 
 // createVKResponse wraps the create VK API response envelope.
@@ -388,6 +390,8 @@ type CreateVirtualKeyRequest struct {
 	RateLimit       *VKRateLimit             `json:"rate_limit,omitempty"`
 	IsActive        *bool                    `json:"is_active,omitempty"`
 	CalendarAligned bool                     `json:"calendar_aligned,omitempty"`
+	// DisableContentLogging is omitted when nil, so the key inherits the global setting.
+	DisableContentLogging *bool `json:"disable_content_logging,omitempty"`
 }
 
 // UpdateVirtualKeyRequest is the payload for PUT /api/governance/virtual-keys/{id}.
@@ -419,6 +423,10 @@ type UpdateVirtualKeyRequest struct {
 	RateLimit       *VKRateLimit             `json:"rate_limit,omitempty"`
 	IsActive        *bool                    `json:"is_active,omitempty"`
 	CalendarAligned *bool                    `json:"calendar_aligned,omitempty"`
+	// DisableContentLogging intentionally lacks omitempty: Bifrost treats an omitted field as
+	// "leave unchanged" and JSON null as "inherit the global setting", so a nil pointer clears a
+	// value removed from the configuration.
+	DisableContentLogging *bool `json:"disable_content_logging"`
 }
 
 // CreateVirtualKey calls POST /api/governance/virtual-keys.
