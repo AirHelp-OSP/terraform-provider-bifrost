@@ -127,36 +127,47 @@ func TestApiRespToKeyIDs(t *testing.T) {
 	}
 }
 
-func TestVKModelToCreateRequest_DisableContentLogging(t *testing.T) {
-	unset, err := json.Marshal(vkModelToCreateRequest(VirtualKeyResourceModel{DisableContentLogging: types.BoolNull()}))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if strings.Contains(string(unset), "disable_content_logging") {
-		t.Errorf("create payload must omit disable_content_logging when unset (inherit), got %s", unset)
-	}
-
-	set, err := json.Marshal(vkModelToCreateRequest(VirtualKeyResourceModel{DisableContentLogging: types.BoolValue(true)}))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if !strings.Contains(string(set), `"disable_content_logging":true`) {
-		t.Errorf("create payload must carry disable_content_logging=true, got %s", set)
-	}
-}
-
-func TestVKModelToUpdateRequest_DisableContentLogging(t *testing.T) {
+func TestVKModelToCreateRequest_ContentLogging(t *testing.T) {
 	cases := map[string]struct {
-		in   types.Bool
-		want string
+		in     string
+		want   string
+		absent bool
 	}{
-		"unset clears to inherit": {types.BoolNull(), `"disable_content_logging":null`},
-		"true":                    {types.BoolValue(true), `"disable_content_logging":true`},
-		"false":                   {types.BoolValue(false), `"disable_content_logging":false`},
+		"inherit is omitted": {in: contentLoggingInherit, absent: true},
+		"enabled":            {in: contentLoggingEnabled, want: `"disable_content_logging":false`},
+		"disabled":           {in: contentLoggingDisabled, want: `"disable_content_logging":true`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			body, err := json.Marshal(vkModelToUpdateRequest(VirtualKeyResourceModel{DisableContentLogging: tc.in}))
+			body, err := json.Marshal(vkModelToCreateRequest(VirtualKeyResourceModel{ContentLogging: types.StringValue(tc.in)}))
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if tc.absent {
+				if strings.Contains(string(body), "disable_content_logging") {
+					t.Errorf("create payload must omit disable_content_logging for inherit, got %s", body)
+				}
+				return
+			}
+			if !strings.Contains(string(body), tc.want) {
+				t.Errorf("create payload must contain %s, got %s", tc.want, body)
+			}
+		})
+	}
+}
+
+func TestVKModelToUpdateRequest_ContentLogging(t *testing.T) {
+	cases := map[string]struct {
+		in   string
+		want string
+	}{
+		"inherit sends null": {contentLoggingInherit, `"disable_content_logging":null`},
+		"enabled":            {contentLoggingEnabled, `"disable_content_logging":false`},
+		"disabled":           {contentLoggingDisabled, `"disable_content_logging":true`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body, err := json.Marshal(vkModelToUpdateRequest(VirtualKeyResourceModel{ContentLogging: types.StringValue(tc.in)}))
 			if err != nil {
 				t.Fatalf("marshal: %v", err)
 			}
@@ -167,12 +178,21 @@ func TestVKModelToUpdateRequest_DisableContentLogging(t *testing.T) {
 	}
 }
 
-func TestVKResponseToModel_DisableContentLogging(t *testing.T) {
-	if m := vkResponseToModel(&bifrostclient.VirtualKeyResponse{}, nil); !m.DisableContentLogging.IsNull() {
-		t.Errorf("missing disable_content_logging must map to null (inherit), got %v", m.DisableContentLogging)
+func TestVKResponseToModel_ContentLogging(t *testing.T) {
+	cases := map[string]struct {
+		in   *bool
+		want string
+	}{
+		"null is inherit":  {nil, contentLoggingInherit},
+		"false is enabled": {new(false), contentLoggingEnabled},
+		"true is disabled": {new(true), contentLoggingDisabled},
 	}
-	v := true
-	if m := vkResponseToModel(&bifrostclient.VirtualKeyResponse{DisableContentLogging: &v}, nil); !m.DisableContentLogging.ValueBool() {
-		t.Errorf("disable_content_logging=true must map to true, got %v", m.DisableContentLogging)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := vkResponseToModel(&bifrostclient.VirtualKeyResponse{DisableContentLogging: tc.in}, nil)
+			if got := m.ContentLogging.ValueString(); got != tc.want {
+				t.Errorf("content_logging = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

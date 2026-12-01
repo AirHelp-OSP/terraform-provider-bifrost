@@ -9,11 +9,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -51,8 +53,15 @@ type VirtualKeyResourceModel struct {
 	RateLimit       *VKRateLimitModel       `tfsdk:"rate_limit"`
 	CalendarAligned types.Bool              `tfsdk:"calendar_aligned"`
 
-	DisableContentLogging types.Bool `tfsdk:"disable_content_logging"`
+	ContentLogging types.String `tfsdk:"content_logging"`
 }
+
+// Values of content_logging and the matching disable_content_logging of the Bifrost API.
+const (
+	contentLoggingInherit  = "inherit"  // null: the gateway (client config) setting applies
+	contentLoggingEnabled  = "enabled"  // false
+	contentLoggingDisabled = "disabled" // true
+)
 
 type VKProviderConfigModel struct {
 	Provider      types.String      `tfsdk:"provider"`
@@ -259,13 +268,18 @@ func (r *VirtualKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
 			},
-			"disable_content_logging": schema.BoolAttribute{
-				MarkdownDescription: "Whether request and response content of this key's traffic is kept out of every " +
-					"sink: the log store and observability plugins such as OpenTelemetry. `true` drops the content, " +
-					"`false` keeps it in the log store (each observability plugin keeps its own setting). " +
-					"Unset (the default) inherits the global `disable_content_logging` of the Bifrost client config.",
-				Description: "Keep this key's request and response content out of logs and traces; unset inherits the global setting.",
+			"content_logging": schema.StringAttribute{
+				MarkdownDescription: "Content logging for this key's traffic (`disable_content_logging` in the Bifrost API): " +
+					"`inherit` (default) applies the gateway setting, `disabled` drops request and response content " +
+					"from every sink (the log store and observability plugins such as OpenTelemetry), `enabled` keeps " +
+					"it in the log store (each observability plugin keeps its own setting).",
+				Description: "Content logging for this key's traffic: inherit (default), enabled or disabled.",
 				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(contentLoggingInherit),
+				Validators: []validator.String{
+					stringvalidator.OneOf(contentLoggingInherit, contentLoggingEnabled, contentLoggingDisabled),
+				},
 			},
 		},
 	}
@@ -410,10 +424,7 @@ func vkModelToCreateRequest(m VirtualKeyResourceModel) bifrostclient.CreateVirtu
 		v := m.IsActive.ValueBool()
 		req.IsActive = &v
 	}
-	if !m.DisableContentLogging.IsNull() && !m.DisableContentLogging.IsUnknown() {
-		v := m.DisableContentLogging.ValueBool()
-		req.DisableContentLogging = &v
-	}
+	req.DisableContentLogging = contentLoggingToAPI(m.ContentLogging)
 	if !m.TeamID.IsNull() && !m.TeamID.IsUnknown() && m.TeamID.ValueString() != "" {
 		v := m.TeamID.ValueString()
 		req.TeamID = &v
@@ -448,12 +459,8 @@ func vkModelToUpdateRequest(m VirtualKeyResourceModel) bifrostclient.UpdateVirtu
 		req.IsActive = &v
 	}
 
-	// Always sent: null (attribute removed from the configuration) makes the key inherit the
-	// global setting again.
-	if !m.DisableContentLogging.IsNull() && !m.DisableContentLogging.IsUnknown() {
-		v := m.DisableContentLogging.ValueBool()
-		req.DisableContentLogging = &v
-	}
+	// Always sent: null (inherit) makes the key follow the gateway setting again.
+	req.DisableContentLogging = contentLoggingToAPI(m.ContentLogging)
 
 	// team_id and customer_id are always sent so a removed config attribute
 	// becomes a JSON null on the wire, which Bifrost treats as an explicit
@@ -560,7 +567,7 @@ func vkResponseToModel(apiResp *bifrostclient.VirtualKeyResponse, prior *Virtual
 		IsActive:        types.BoolValue(apiResp.IsActive),
 		CalendarAligned: types.BoolValue(apiResp.CalendarAligned),
 
-		DisableContentLogging: types.BoolPointerValue(apiResp.DisableContentLogging),
+		ContentLogging: contentLoggingFromAPI(apiResp.DisableContentLogging),
 	}
 
 	if apiResp.Value != "" {
@@ -725,4 +732,28 @@ func apiRespToKeyIDs(pc bifrostclient.VKProviderConfigResponse, prior []types.St
 		return prior
 	}
 	return out
+}
+
+// contentLoggingToAPI maps content_logging to disable_content_logging of the API; nil means inherit.
+func contentLoggingToAPI(v types.String) *bool {
+	switch v.ValueString() {
+	case contentLoggingEnabled:
+		return new(false)
+	case contentLoggingDisabled:
+		return new(true)
+	default:
+		return nil
+	}
+}
+
+// contentLoggingFromAPI maps disable_content_logging of the API to content_logging.
+func contentLoggingFromAPI(v *bool) types.String {
+	switch {
+	case v == nil:
+		return types.StringValue(contentLoggingInherit)
+	case *v:
+		return types.StringValue(contentLoggingDisabled)
+	default:
+		return types.StringValue(contentLoggingEnabled)
+	}
 }
