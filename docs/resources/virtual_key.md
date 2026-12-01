@@ -67,6 +67,7 @@ output "virtual_key_id" {
 
 - `budgets` (Attributes List) Budget configurations. Bifrost v1.5.0+ supports multiple budgets per virtual key (or per provider config) as long as each entry has a unique `reset_duration`. `reset_duration` accepts Bifrost duration strings such as `1d`, `1w`, or `1M`. Sending an empty list clears all existing budgets on update. (see [below for nested schema](#nestedatt--budgets))
 - `calendar_aligned` (Boolean) Reset all of this key's budgets (including per-provider-config ones) at calendar boundaries in UTC (start of day/week/month/quarter/year) instead of on a rolling window. Only applies to `d`, `w`, `M`, `Q` and `Y` durations. Defaults to `false`.
+- `content_logging` (String) Content logging for this key's traffic (`disable_content_logging` in the Bifrost API): `inherit` (default) applies the gateway setting, `disabled` drops request and response content from every sink (the log store and observability plugins such as OpenTelemetry), `enabled` keeps it in the log store (each observability plugin keeps its own setting).
 - `customer_id` (String) Customer UUID to associate with this key. **Mutually exclusive** with `team_id`. _Note: customers are an enterprise feature._
 - `description` (String) Optional description.
 - `is_active` (Boolean) Whether the virtual key is active. Defaults to `true`.
