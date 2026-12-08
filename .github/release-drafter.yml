@@ -1,0 +1,48 @@
+name-template: 'v$RESOLVED_VERSION'
+tag-template: 'v$RESOLVED_VERSION'
+change-template: '- $TITLE (#$NUMBER) @$AUTHOR'
+change-title-escapes: '\<*_&'
+categories:
+  - title: '🚀 Features'
+    semver-increment: minor
+    when:
+      labels: ['enhancement', 'feature']
+  - title: '🐛 Bug Fixes'
+    when:
+      labels: ['bug', 'fix']
+  - title: '🧰 Maintenance'
+    when:
+      labels: ['chore', 'dependencies']
+  - title: '📝 Documentation'
+    when:
+      label: 'documentation'
+  - type: pre-exclude
+    when:
+      label: 'skip-changelog'
+  - type: version-resolver
+    semver-increment: major
+    when:
+      label: 'major'
+  - type: version-resolver
+    semver-increment: minor
+    when:
+      label: 'minor'
+  - type: version-resolver
+    semver-increment: patch
+template: |
+  ## What's Changed
+
+  $CHANGES
+
+  **Full Changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...$RESOLVED_TAG
+autolabeler:
+  - labels: ['enhancement']
+    title: ['/^feat(\(.+\))?!?:/i']
+  - labels: ['bug']
+    title: ['/^fix(\(.+\))?!?:/i']
+  - labels: ['documentation']
+    title: ['/^docs(\(.+\))?!?:/i']
+  - labels: ['chore']
+    title: ['/^(chore|ci|build|refactor)(\(.+\))?!?:/i']
+  - labels: ['major']
+    title: ['/^\w+(\(.+\))?!:/']
