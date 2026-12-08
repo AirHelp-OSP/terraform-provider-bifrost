@@ -126,3 +126,63 @@ func TestApiRespToKeyIDs(t *testing.T) {
 		})
 	}
 }
+
+func mcpConfigResponse(id uint, name string, tools ...string) bifrostclient.VKMCPConfigResponse {
+	c := bifrostclient.VKMCPConfigResponse{ID: id, ToolsToExecute: tools}
+	c.MCPClient.Name = name
+	return c
+}
+
+// TestModelToVKMCPConfigs_ReusesExistingIDs: Bifrost allows one entry per MCP
+// client and creates every entry sent without an ID, so kept entries must
+// carry their ID.
+func TestModelToVKMCPConfigs_ReusesExistingIDs(t *testing.T) {
+	ms := []VKMCPConfigModel{
+		{MCPClientName: types.StringValue("a"), ToolsToExecute: []types.String{types.StringValue("*")}},
+		{MCPClientName: types.StringValue("b"), ToolsToExecute: []types.String{}},
+	}
+	got := modelToVKMCPConfigs(ms, []bifrostclient.VKMCPConfigResponse{mcpConfigResponse(7, "a", "echo")})
+	if got[0].ID == nil || *got[0].ID != 7 {
+		t.Errorf("existing entry must carry its ID, got %+v", got[0])
+	}
+	if got[1].ID != nil {
+		t.Errorf("new entry must be sent without an ID, got %+v", got[1])
+	}
+	if got[1].ToolsToExecute == nil {
+		t.Error("tools_to_execute = [] must be sent as [], not null")
+	}
+}
+
+func TestUpdateVirtualKeyRequest_MCPConfigsOmittedOrCleared(t *testing.T) {
+	body, _ := json.Marshal(bifrostclient.UpdateVirtualKeyRequest{})
+	if strings.Contains(string(body), "mcp_configs") {
+		t.Errorf("unmanaged mcp_configs must be omitted so Bifrost keeps it, got %s", body)
+	}
+	empty := []bifrostclient.VKMCPConfig{}
+	body, _ = json.Marshal(bifrostclient.UpdateVirtualKeyRequest{MCPConfigs: &empty})
+	if !strings.Contains(string(body), `"mcp_configs":[]`) {
+		t.Errorf("mcp_configs = [] must be sent as [] to remove access, got %s", body)
+	}
+}
+
+func TestVKResponseToModel_MCPConfigs(t *testing.T) {
+	api := &bifrostclient.VirtualKeyResponse{MCPConfigs: []bifrostclient.VKMCPConfigResponse{
+		mcpConfigResponse(1, "b", "echo"), mcpConfigResponse(2, "a", "*"),
+	}}
+	if got := vkResponseToModel(api, &VirtualKeyResourceModel{}); got.MCPConfigs != nil {
+		t.Errorf("unmanaged mcp_configs must stay null, got %+v", got.MCPConfigs)
+	}
+
+	prior := &VirtualKeyResourceModel{MCPConfigs: []VKMCPConfigModel{
+		{MCPClientName: types.StringValue("a")}, {MCPClientName: types.StringValue("b")},
+	}}
+	got := vkResponseToModel(api, prior).MCPConfigs
+	if len(got) != 2 || got[0].MCPClientName.ValueString() != "a" || got[1].ToolsToExecute[0].ValueString() != "echo" {
+		t.Errorf("mcp_configs must follow the configured order, got %+v", got)
+	}
+
+	got = vkResponseToModel(&bifrostclient.VirtualKeyResponse{}, prior).MCPConfigs
+	if got == nil || len(got) != 0 {
+		t.Errorf("access removed outside Terraform must yield an empty list, got %#v", got)
+	}
+}

@@ -23,7 +23,7 @@ Coverage is measured against the CRUD-able entities exposed by the Bifrost manag
 
 Teams and customers are excluded — they are Bifrost enterprise features and out of scope for this provider.
 
-**Overall coverage: 3 / 6 resources (50%)**
+**Overall coverage: 4 / 6 resources (67%)**
 
 | Bifrost entity | API endpoint | Terraform resource | Supported |
 |----------------|--------------|--------------------|:---------:|
@@ -32,11 +32,13 @@ Teams and customers are excluded — they are Bifrost enterprise features and ou
 | Virtual key | `/api/governance/virtual-keys` | `bifrost_virtual_key` | ✅ |
 | Budget (standalone) | `/api/governance/budgets` | `bifrost_budget` | ❌ |
 | Rate limit (standalone) | `/api/governance/rate-limits` | `bifrost_rate_limit` | ❌ |
-| MCP client | `/api/mcp/client` | `bifrost_mcp_client` | ❌ |
+| MCP client | `/api/mcp/client` | `bifrost_mcp_client` | ✅ |
 
 ### Notes
 
 - Inline `budget` and `rate_limit` blocks **are** supported on `bifrost_virtual_key`. The ❌ for the standalone variants refers to the top-level governance resources that can be created independently and referenced by ID across virtual keys and provider configs.
+- `bifrost_mcp_client` supports the `none` and `headers` auth types; OAuth, per-user and token-exchange clients need an interactive flow and are out of scope. Bifrost returns header values redacted, so the configured values are kept in state. The e2e suite runs against v2.3.0; the MCP client and virtual-key MCP request handling used here is unchanged in v2.4.0.
+- A virtual key's MCP access is set with `bifrost_virtual_key.mcp_configs`. Bifrost keeps a key's MCP access when an update omits it, so the provider always sends the list when the attribute is set: it is authoritative and `[]` removes all access. When the attribute is not set, MCP access is not managed and is left as it is in Bifrost.
 - Data sources: **0 / N/A** — none implemented yet.
 - Provider-defined functions: **0 / N/A** — none implemented yet.
 

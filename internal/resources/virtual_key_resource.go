@@ -47,6 +47,7 @@ type VirtualKeyResourceModel struct {
 	TeamID          types.String            `tfsdk:"team_id"`
 	CustomerID      types.String            `tfsdk:"customer_id"`
 	ProviderConfigs []VKProviderConfigModel `tfsdk:"provider_configs"`
+	MCPConfigs      []VKMCPConfigModel      `tfsdk:"mcp_configs"`
 	Budgets         []VKBudgetModel         `tfsdk:"budgets"`
 	RateLimit       *VKRateLimitModel       `tfsdk:"rate_limit"`
 	CalendarAligned types.Bool              `tfsdk:"calendar_aligned"`
@@ -59,6 +60,11 @@ type VKProviderConfigModel struct {
 	KeyIDs        []types.String    `tfsdk:"key_ids"`
 	Budgets       []VKBudgetModel   `tfsdk:"budgets"`
 	RateLimit     *VKRateLimitModel `tfsdk:"rate_limit"`
+}
+
+type VKMCPConfigModel struct {
+	MCPClientName  types.String   `tfsdk:"mcp_client_name"`
+	ToolsToExecute []types.String `tfsdk:"tools_to_execute"`
 }
 
 type VKBudgetModel struct {
@@ -246,6 +252,31 @@ func (r *VirtualKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 				},
 			},
+			"mcp_configs": schema.ListNestedAttribute{
+				MarkdownDescription: "MCP clients this key may use, and which of their tools. When set, the list is " +
+					"authoritative: clients missing from it lose access, and `[]` removes all MCP access. When not set, " +
+					"the key's MCP access is not managed by Terraform and is left as it is in Bifrost; removing the " +
+					"attribute does not revoke access. Clients with `allow_by_default` are usable by keys without an " +
+					"entry for them. Replacing a `bifrost_mcp_client` drops its entries, which the next apply restores.",
+				Optional: true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"mcp_client_name": schema.StringAttribute{
+							MarkdownDescription: "Name of the MCP client (`bifrost_mcp_client.name`).",
+							Required:            true,
+						},
+						"tools_to_execute": schema.ListAttribute{
+							MarkdownDescription: "Tools of the client this key may call. `[\"*\"]` allows all; `[]` allows none.",
+							Required:            true,
+							ElementType:         types.StringType,
+							Validators: []validator.List{
+								listvalidator.UniqueValues(),
+								WildcardNotMixed(),
+							},
+						},
+					},
+				},
+			},
 			"budgets":    budgetsSchema,
 			"rate_limit": rateLimitSchema,
 			"calendar_aligned": schema.BoolAttribute{
@@ -301,6 +332,14 @@ func (r *VirtualKeyResource) Create(ctx context.Context, req resource.CreateRequ
 		resp.Diagnostics.AddError("Error creating virtual key", err.Error())
 		return
 	}
+	if len(plan.MCPConfigs) > 0 {
+		value := apiResp.Value
+		if apiResp, err = r.client.GetVirtualKey(ctx, apiResp.ID); err != nil {
+			resp.Diagnostics.AddError("Error reading virtual key after create", err.Error())
+			return
+		}
+		apiResp.Value = value
+	}
 
 	newState := vkResponseToModel(apiResp, &plan)
 
@@ -331,6 +370,15 @@ func (r *VirtualKeyResource) Read(ctx context.Context, req resource.ReadRequest,
 
 	newState := vkResponseToModel(apiResp, &state)
 
+	// After an import, adopt the key's MCP access when it has any so the
+	// configured mcp_configs plans cleanly.
+	if importing, diags := req.Private.GetKey(ctx, vkImportedKey); len(importing) > 0 && !diags.HasError() {
+		if len(apiResp.MCPConfigs) > 0 {
+			newState.MCPConfigs = apiRespToMCPConfigs(apiResp.MCPConfigs, nil)
+		}
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, vkImportedKey, nil)...)
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
@@ -350,6 +398,15 @@ func (r *VirtualKeyResource) Update(ctx context.Context, req resource.UpdateRequ
 	tflog.Debug(ctx, "updating Bifrost virtual key", map[string]any{"id": state.ID.ValueString()})
 
 	updateReq := vkModelToUpdateRequest(plan)
+	if plan.MCPConfigs != nil {
+		current, err := r.client.GetVirtualKey(ctx, state.ID.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddError("Error reading virtual key MCP configs", err.Error())
+			return
+		}
+		mcp := modelToVKMCPConfigs(plan.MCPConfigs, current.MCPConfigs)
+		updateReq.MCPConfigs = &mcp
+	}
 
 	apiResp, err := r.client.UpdateVirtualKey(ctx, state.ID.ValueString(), updateReq)
 	if err != nil {
@@ -383,8 +440,11 @@ func (r *VirtualKeyResource) Delete(ctx context.Context, req resource.DeleteRequ
 	}
 }
 
+const vkImportedKey = "imported"
+
 func (r *VirtualKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, vkImportedKey, []byte("true"))...)
 }
 
 // ── Conversion helpers ────────────────────────────────────────────────────────
@@ -417,6 +477,7 @@ func vkModelToCreateRequest(m VirtualKeyResourceModel) bifrostclient.CreateVirtu
 	for _, pc := range m.ProviderConfigs {
 		req.ProviderConfigs = append(req.ProviderConfigs, modelToVKProviderConfigCreate(pc))
 	}
+	req.MCPConfigs = modelToVKMCPConfigs(m.MCPConfigs, nil)
 	return req
 }
 
@@ -465,6 +526,28 @@ func vkModelToUpdateRequest(m VirtualKeyResourceModel) bifrostclient.UpdateVirtu
 		req.ProviderConfigs = append(req.ProviderConfigs, modelToVKProviderConfigCreate(pc))
 	}
 	return req
+}
+
+// modelToVKMCPConfigs converts mcp_configs to the wire shape. An entry for a
+// client the key already has carries that entry's ID: Bifrost allows one entry
+// per client and would reject a second one created alongside it.
+func modelToVKMCPConfigs(ms []VKMCPConfigModel, current []bifrostclient.VKMCPConfigResponse) []bifrostclient.VKMCPConfig {
+	idByName := make(map[string]uint, len(current))
+	for _, c := range current {
+		idByName[c.MCPClient.Name] = c.ID
+	}
+	out := make([]bifrostclient.VKMCPConfig, 0, len(ms))
+	for _, m := range ms {
+		mc := bifrostclient.VKMCPConfig{
+			MCPClientName:  m.MCPClientName.ValueString(),
+			ToolsToExecute: stringValues(m.ToolsToExecute),
+		}
+		if id, ok := idByName[mc.MCPClientName]; ok {
+			mc.ID = &id
+		}
+		out = append(out, mc)
+	}
+	return out
 }
 
 // modelToBudgets converts a TF list of budget models into the wire shape.
@@ -565,6 +648,9 @@ func vkResponseToModel(apiResp *bifrostclient.VirtualKeyResponse, prior *Virtual
 	}
 	m.Budgets = apiRespToBudgets(apiResp.Budgets, priorBudgets)
 	m.RateLimit = apiRespToRateLimitModel(apiResp.RateLimit)
+	if prior != nil && prior.MCPConfigs != nil {
+		m.MCPConfigs = apiRespToMCPConfigs(apiResp.MCPConfigs, prior.MCPConfigs)
+	}
 
 	priorPCByProvider := map[string]VKProviderConfigModel{}
 	if prior != nil {
@@ -619,6 +705,34 @@ func apiRespToBudgets(bs []bifrostclient.VKBudget, prior []VKBudgetModel) []VKBu
 		return len(prior)
 	}
 	slices.SortStableFunc(out, func(a, b VKBudgetModel) int {
+		return cmp.Compare(rank(a), rank(b))
+	})
+	return out
+}
+
+// apiRespToMCPConfigs maps a key's MCP configs to mcp_configs, in the order of
+// prior with new entries last. It is only called when mcp_configs is managed,
+// so an empty server list stays an empty list.
+func apiRespToMCPConfigs(api []bifrostclient.VKMCPConfigResponse, prior []VKMCPConfigModel) []VKMCPConfigModel {
+	priorIdx := make(map[string]int, len(prior))
+	for i, p := range prior {
+		priorIdx[p.MCPClientName.ValueString()] = i
+	}
+	out := make([]VKMCPConfigModel, 0, len(api))
+	for _, c := range api {
+		tools := make([]types.String, 0, len(c.ToolsToExecute))
+		for _, t := range c.ToolsToExecute {
+			tools = append(tools, types.StringValue(t))
+		}
+		out = append(out, VKMCPConfigModel{MCPClientName: types.StringValue(c.MCPClient.Name), ToolsToExecute: tools})
+	}
+	rank := func(m VKMCPConfigModel) int {
+		if i, ok := priorIdx[m.MCPClientName.ValueString()]; ok {
+			return i
+		}
+		return len(prior)
+	}
+	slices.SortStableFunc(out, func(a, b VKMCPConfigModel) int {
 		return cmp.Compare(rank(a), rank(b))
 	})
 	return out

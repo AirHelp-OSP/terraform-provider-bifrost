@@ -352,6 +352,24 @@ type VKProviderConfigKey struct {
 	KeyID string `json:"key_id"`
 }
 
+// VKMCPConfig is an MCP client a virtual key may use, and which of its tools.
+// ID is set on update for an entry that already exists: Bifrost allows one
+// entry per client and keys existing entries by ID.
+type VKMCPConfig struct {
+	ID             *uint    `json:"id,omitempty"`
+	MCPClientName  string   `json:"mcp_client_name"`
+	ToolsToExecute []string `json:"tools_to_execute"`
+}
+
+// VKMCPConfigResponse is an MCP config entry in a virtual key response.
+type VKMCPConfigResponse struct {
+	ID             uint     `json:"id"`
+	ToolsToExecute []string `json:"tools_to_execute"`
+	MCPClient      struct {
+		Name string `json:"name"`
+	} `json:"mcp_client"`
+}
+
 // VirtualKeyResponse mirrors the TableVirtualKey JSON structure returned by Bifrost.
 type VirtualKeyResponse struct {
 	ID              string                     `json:"id"`
@@ -360,6 +378,7 @@ type VirtualKeyResponse struct {
 	Value           string                     `json:"value"`
 	IsActive        bool                       `json:"is_active"`
 	ProviderConfigs []VKProviderConfigResponse `json:"provider_configs"`
+	MCPConfigs      []VKMCPConfigResponse      `json:"mcp_configs"`
 	TeamID          *string                    `json:"team_id,omitempty"`
 	CustomerID      *string                    `json:"customer_id,omitempty"`
 	Budgets         []VKBudget                 `json:"budgets,omitempty"`
@@ -382,6 +401,7 @@ type CreateVirtualKeyRequest struct {
 	Name            string                   `json:"name"`
 	Description     string                   `json:"description,omitempty"`
 	ProviderConfigs []VKProviderConfigCreate `json:"provider_configs,omitempty"`
+	MCPConfigs      []VKMCPConfig            `json:"mcp_configs,omitempty"`
 	TeamID          *string                  `json:"team_id,omitempty"`
 	CustomerID      *string                  `json:"customer_id,omitempty"`
 	Budgets         []VKBudget               `json:"budgets,omitempty"`
@@ -405,6 +425,10 @@ type CreateVirtualKeyRequest struct {
 //   - empty non-nil slice marshals to `[]` → server clears all VK budgets
 //   - populated slice → reconcile
 //
+// MCPConfigs is a pointer for the same reason: Bifrost keeps a key's MCP
+// access when the field is omitted, so nil leaves it alone and a pointer to an
+// empty list removes it.
+//
 // `omitempty` is intentionally NOT set on Budgets: Go's encoder treats both nil
 // and empty slices as "empty" for omitempty purposes, which would collapse the
 // "untouched" vs "clear" distinction. Sending `"budgets": null` for nil is fine
@@ -413,6 +437,7 @@ type UpdateVirtualKeyRequest struct {
 	Name            *string                  `json:"name,omitempty"`
 	Description     *string                  `json:"description,omitempty"`
 	ProviderConfigs []VKProviderConfigCreate `json:"provider_configs,omitempty"`
+	MCPConfigs      *[]VKMCPConfig           `json:"mcp_configs,omitempty"`
 	TeamID          *string                  `json:"team_id"`
 	CustomerID      *string                  `json:"customer_id"`
 	Budgets         []VKBudget               `json:"budgets"`
@@ -525,4 +550,97 @@ func (c *BifrostClient) UpdateModelConfig(ctx context.Context, id string, req Up
 // DeleteModelConfig calls DELETE /api/governance/model-configs/{id}.
 func (c *BifrostClient) DeleteModelConfig(ctx context.Context, id string) error {
 	return c.doRequest(ctx, http.MethodDelete, "/api/governance/model-configs/"+url.PathEscape(id), nil, nil)
+}
+
+// ─── MCP client API ───────────────────────────────────────────────────────────
+
+// MCPTLSConfig is the tls_config block of an MCP client request.
+type MCPTLSConfig struct {
+	InsecureSkipVerify bool   `json:"insecure_skip_verify"`
+	CACertPEM          string `json:"ca_cert_pem,omitempty"`
+}
+
+// MCPClientUpdateRequest is the payload for PUT /api/mcp/client/{id}. Bifrost
+// applies it as a patch, so every managed field is always sent: an empty list
+// or map clears the stored value.
+type MCPClientUpdateRequest struct {
+	Name                   string             `json:"name"`
+	Disabled               bool               `json:"disabled"`
+	AllowByDefault         bool               `json:"allow_by_default"`
+	IsCodeModeClient       bool               `json:"is_code_mode_client"`
+	IsPingAvailable        bool               `json:"is_ping_available"`
+	NeedsSessionStickiness *bool              `json:"needs_session_stickiness,omitempty"`
+	ToolSyncInterval       int64              `json:"tool_sync_interval"`
+	ToolExecutionTimeout   int64              `json:"tool_execution_timeout"`
+	MaxInstructionsLength  int64              `json:"max_instructions_length"`
+	Headers                map[string]string  `json:"headers"`
+	AllowedExtraHeaders    []string           `json:"allowed_extra_headers"`
+	ToolPricing            map[string]float64 `json:"tool_pricing"`
+	ToolsToExecute         []string           `json:"tools_to_execute"`
+	ToolsToAutoExecute     []string           `json:"tools_to_auto_execute"`
+	TLSConfig              *MCPTLSConfig      `json:"tls_config,omitempty"`
+}
+
+// MCPClientCreateRequest is the payload for POST /api/mcp/client. Connection
+// fields and auth_type cannot be changed after creation.
+type MCPClientCreateRequest struct {
+	MCPClientUpdateRequest
+	ClientID         string                  `json:"client_id"`
+	EndpointSlug     string                  `json:"endpoint_slug,omitempty"`
+	ConnectionType   string                  `json:"connection_type"`
+	ConnectionString string                  `json:"connection_string,omitempty"`
+	StdioConfig      *schemas.MCPStdioConfig `json:"stdio_config,omitempty"`
+	AuthType         string                  `json:"auth_type"`
+}
+
+type listMCPClientsResponse struct {
+	Clients []struct {
+		Config *schemas.MCPClientConfig `json:"config"`
+	} `json:"clients"`
+}
+
+// CreateMCPClient calls POST /api/mcp/client. Bifrost connects to the server
+// before answering and returns no body worth decoding; read the client back
+// by the client_id sent in the request.
+func (c *BifrostClient) CreateMCPClient(ctx context.Context, req MCPClientCreateRequest) error {
+	return c.doRequest(ctx, http.MethodPost, "/api/mcp/client", req, nil)
+}
+
+// GetMCPClient finds an MCP client by client_id. There is no single-client
+// GET endpoint, so it filters the list. Returns a 404 APIError when missing.
+func (c *BifrostClient) GetMCPClient(ctx context.Context, id string) (*schemas.MCPClientConfig, error) {
+	var resp listMCPClientsResponse
+	if err := c.doRequest(ctx, http.MethodGet, "/api/mcp/clients?server="+url.QueryEscape(id), nil, &resp); err != nil {
+		return nil, err
+	}
+	for _, cl := range resp.Clients {
+		if cl.Config != nil && cl.Config.ID == id {
+			return cl.Config, nil
+		}
+	}
+	return nil, &APIError{StatusCode: http.StatusNotFound, Body: "MCP client " + id + " not found"}
+}
+
+// FindMCPClientByName finds an MCP client by its exact name.
+func (c *BifrostClient) FindMCPClientByName(ctx context.Context, name string) (*schemas.MCPClientConfig, error) {
+	var resp listMCPClientsResponse
+	if err := c.doRequest(ctx, http.MethodGet, "/api/mcp/clients?limit=100&search="+url.QueryEscape(name), nil, &resp); err != nil {
+		return nil, err
+	}
+	for _, cl := range resp.Clients {
+		if cl.Config != nil && cl.Config.Name == name {
+			return cl.Config, nil
+		}
+	}
+	return nil, &APIError{StatusCode: http.StatusNotFound, Body: "MCP client " + name + " not found"}
+}
+
+// UpdateMCPClient calls PUT /api/mcp/client/{id}.
+func (c *BifrostClient) UpdateMCPClient(ctx context.Context, id string, req MCPClientUpdateRequest) error {
+	return c.doRequest(ctx, http.MethodPut, "/api/mcp/client/"+url.PathEscape(id), req, nil)
+}
+
+// DeleteMCPClient calls DELETE /api/mcp/client/{id}.
+func (c *BifrostClient) DeleteMCPClient(ctx context.Context, id string) error {
+	return c.doRequest(ctx, http.MethodDelete, "/api/mcp/client/"+url.PathEscape(id), nil, nil)
 }

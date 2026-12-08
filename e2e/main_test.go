@@ -32,6 +32,8 @@ var bifrostConfig = fmt.Sprintf(`{
 var (
 	bifrostEndpoint string
 	tofuRCPath      string
+	// mcpServerURL is the test MCP server's URL as seen from Bifrost.
+	mcpServerURL string
 )
 
 func TestMain(m *testing.M) {
@@ -55,7 +57,15 @@ func run(m *testing.M) int {
 	}
 	defer os.Remove(tofuRCPath)
 
-	container, err := startBifrost(ctx)
+	mcpPort, stopMCP, err := startMCPServer()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "start mcp server: %v\n", err)
+		return 1
+	}
+	defer stopMCP()
+	mcpServerURL = fmt.Sprintf("http://%s:%d/mcp", testcontainers.HostInternal, mcpPort)
+
+	container, err := startBifrost(ctx, mcpPort)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "start bifrost: %v\n", err)
 		return 1
@@ -113,10 +123,11 @@ func writeTofuRC(providerDir string) (string, error) {
 	return f.Name(), f.Close()
 }
 
-func startBifrost(ctx context.Context) (testcontainers.Container, error) {
+func startBifrost(ctx context.Context, mcpPort int) (testcontainers.Container, error) {
 	req := testcontainers.ContainerRequest{
-		Image:        bifrostImage,
-		ExposedPorts: []string{bifrostPort},
+		Image:           bifrostImage,
+		ExposedPorts:    []string{bifrostPort},
+		HostAccessPorts: []int{mcpPort},
 		Env: map[string]string{
 			"APP_PORT":  "8080",
 			"APP_HOST":  "0.0.0.0",
