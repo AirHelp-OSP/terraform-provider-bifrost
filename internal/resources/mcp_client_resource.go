@@ -376,10 +376,10 @@ func (r *MCPClientResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
-	// Bifrost ignores `disabled` on create.
-	if plan.Disabled.ValueBool() {
+	// Bifrost (v2.3.0) does not store `disabled` or `tool_pricing` on create.
+	if plan.Disabled.ValueBool() || len(plan.ToolPricing) > 0 {
 		if err := r.client.UpdateMCPClient(ctx, id, mcpModelToUpdateRequest(plan)); err != nil {
-			resp.Diagnostics.AddError("Error disabling MCP client", err.Error())
+			resp.Diagnostics.AddError("Error updating MCP client after create", err.Error())
 			return
 		}
 	}
