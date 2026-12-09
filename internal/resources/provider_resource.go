@@ -159,10 +159,11 @@ func (r *ProviderResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 						Optional:            true,
 					},
 					"extra_headers": schema.MapAttribute{
-						MarkdownDescription: "Additional HTTP headers to include in upstream requests.",
-						Description:         "Additional HTTP headers to include in requests.",
-						Optional:            true,
-						ElementType:         types.StringType,
+						MarkdownDescription: "Additional HTTP headers to include in upstream requests. Values accept `env.VAR_NAME` " +
+							"references. Bifrost masks literal values on read, so a value changed outside Terraform is not detected.",
+						Description: "Additional HTTP headers to include in requests.",
+						Optional:    true,
+						ElementType: types.StringType,
 					},
 					"default_request_timeout_in_seconds": schema.Int64Attribute{
 						MarkdownDescription: "Request timeout in seconds. Defaults to `30`.",
@@ -671,6 +672,8 @@ type ncModelResult struct {
 	diags diag.Diagnostics
 }
 
+const redactedHeaderValue = "<REDACTED>"
+
 func networkConfigToModel(nc schemas.NetworkConfig, prior *ProviderResourceModel) ncModelResult {
 	var diags diag.Diagnostics
 	m := &NetworkConfigModel{
@@ -692,8 +695,17 @@ func networkConfigToModel(nc schemas.NetworkConfig, prior *ProviderResourceModel
 	m.CACertPEM = envVarToString(nc.CACertPEM, priorCA)
 
 	if len(nc.ExtraHeaders) > 0 {
+		var priorHeaders map[string]attr.Value
+		if prior != nil && prior.NetworkConfig != nil {
+			priorHeaders = prior.NetworkConfig.ExtraHeaders.Elements()
+		}
 		elems := make(map[string]attr.Value, len(nc.ExtraHeaders))
 		for k, v := range nc.ExtraHeaders {
+			// Bifrost v2.4.0+ masks literal header values on read.
+			if p, ok := priorHeaders[k]; ok && v == redactedHeaderValue {
+				elems[k] = p
+				continue
+			}
 			elems[k] = types.StringValue(v)
 		}
 		headersMap, d := types.MapValue(types.StringType, elems)

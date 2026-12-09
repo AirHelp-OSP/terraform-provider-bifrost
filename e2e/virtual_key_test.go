@@ -308,3 +308,54 @@ func getVKProviderConfigKeys(t *testing.T, vkID string) []string {
 	}
 	return ids
 }
+
+// TestBifrostVirtualKeyMetadata covers metadata (Bifrost v2.4.0+): set,
+// changed outside Terraform, updated, and removed.
+func TestBifrostVirtualKeyMetadata(t *testing.T) {
+	requireBifrost(t, "v2.4.0")
+	tfDir := test_structure.CopyTerraformFolderToTemp(t, ".", "testdata/virtual_key")
+
+	opts := modelLimitOptions(tfDir, map[string]interface{}{
+		"vk_name":  "e2e-vk-metadata",
+		"metadata": map[string]string{"team": "ml", "env": "e2e"},
+	})
+	defer terraform.Destroy(t, opts)
+
+	terraform.Apply(t, opts)
+	vkID := terraform.Output(t, opts, "vk_id")
+	if got := getVKMetadata(t, vkID); len(got) != 2 || got["team"] != "ml" || got["env"] != "e2e" {
+		t.Errorf("after create: metadata = %v", got)
+	}
+	assertCleanPlan(t, opts, "create")
+
+	bifrostPut(t, "/api/governance/virtual-keys/"+vkID, `{"metadata":{"team":"other"}}`)
+	assertDriftDetected(t, opts, "metadata")
+
+	opts.Vars["metadata"] = map[string]string{"team": "platform"}
+	terraform.Apply(t, opts)
+	if got := getVKMetadata(t, vkID); len(got) != 1 || got["team"] != "platform" {
+		t.Errorf("after update: metadata = %v", got)
+	}
+	assertCleanPlan(t, opts, "update")
+
+	opts.Vars["metadata"] = nil
+	terraform.Apply(t, opts)
+	if got := getVKMetadata(t, vkID); len(got) != 0 {
+		t.Errorf("after removal: metadata = %v, want none", got)
+	}
+	assertCleanPlan(t, opts, "removal")
+}
+
+func getVKMetadata(t *testing.T, vkID string) map[string]string {
+	t.Helper()
+	var envelope struct {
+		VirtualKey struct {
+			Metadata map[string]string `json:"metadata"`
+		} `json:"virtual_key"`
+	}
+	body := bifrostGet(t, "/api/governance/virtual-keys/"+vkID)
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("decode virtual key: %v (body=%s)", err, string(body))
+	}
+	return envelope.VirtualKey.Metadata
+}

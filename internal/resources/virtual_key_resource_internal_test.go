@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	bifrostclient "github.com/airhelp-osp/terraform-provider-bifrost/internal/client"
@@ -71,7 +72,7 @@ func TestApiRespToBudgets_KeepsPriorOrder(t *testing.T) {
 // TestVKModelToUpdateRequest_CalendarAlignedAlwaysSent: Bifrost leaves the
 // setting unchanged when the field is absent, so turning it off must send false.
 func TestVKModelToUpdateRequest_CalendarAlignedAlwaysSent(t *testing.T) {
-	req := vkModelToUpdateRequest(VirtualKeyResourceModel{CalendarAligned: types.BoolValue(false)})
+	req := vkModelToUpdateRequest(VirtualKeyResourceModel{CalendarAligned: types.BoolValue(false)}, VirtualKeyResourceModel{})
 
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -167,7 +168,7 @@ func TestVKModelToUpdateRequest_ContentLogging(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			body, err := json.Marshal(vkModelToUpdateRequest(VirtualKeyResourceModel{ContentLogging: types.StringValue(tc.in)}))
+			body, err := json.Marshal(vkModelToUpdateRequest(VirtualKeyResourceModel{ContentLogging: types.StringValue(tc.in)}, VirtualKeyResourceModel{}))
 			if err != nil {
 				t.Fatalf("marshal: %v", err)
 			}
@@ -254,5 +255,49 @@ func TestVKResponseToModel_MCPConfigs(t *testing.T) {
 	got = vkResponseToModel(&bifrostclient.VirtualKeyResponse{}, prior).MCPConfigs
 	if got == nil || len(got) != 0 {
 		t.Errorf("access removed outside Terraform must yield an empty list, got %#v", got)
+	}
+}
+
+func TestVKModelToUpdateRequest_Metadata(t *testing.T) {
+	md := types.MapValueMust(types.StringType, map[string]attr.Value{"team": types.StringValue("ml")})
+	unset := types.MapNull(types.StringType)
+	tests := []struct {
+		name        string
+		plan, state types.Map
+		want        string
+	}{
+		{name: "set", plan: md, state: unset, want: `"metadata":{"team":"ml"}`},
+		{name: "removed is cleared", plan: unset, state: md, want: `"metadata":{}`},
+		{name: "never set is omitted", plan: unset, state: unset, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := vkModelToUpdateRequest(VirtualKeyResourceModel{Metadata: tt.plan}, VirtualKeyResourceModel{Metadata: tt.state})
+			body, err := json.Marshal(req)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if tt.want == "" {
+				if strings.Contains(string(body), `"metadata"`) {
+					t.Errorf("metadata must be omitted, got %s", body)
+				}
+			} else if !strings.Contains(string(body), tt.want) {
+				t.Errorf("payload must contain %s, got %s", tt.want, body)
+			}
+		})
+	}
+}
+
+func TestVKResponseToModel_Metadata(t *testing.T) {
+	got := vkResponseToModel(&bifrostclient.VirtualKeyResponse{Metadata: map[string]string{"team": "ml"}}, nil)
+	if v, ok := got.Metadata.Elements()["team"].(types.String); !ok || v.ValueString() != "ml" {
+		t.Errorf("metadata from the API must be read, got %v", got.Metadata)
+	}
+	if got := vkResponseToModel(&bifrostclient.VirtualKeyResponse{}, nil); !got.Metadata.IsNull() {
+		t.Errorf("no metadata must stay null, got %v", got.Metadata)
+	}
+	empty := types.MapValueMust(types.StringType, map[string]attr.Value{})
+	if got := vkResponseToModel(&bifrostclient.VirtualKeyResponse{}, &VirtualKeyResourceModel{Metadata: empty}); got.Metadata.IsNull() {
+		t.Error("a configured empty metadata map must not flip to null")
 	}
 }

@@ -43,6 +43,11 @@ variable "content_logging" {
   default = null
 }
 
+variable "metadata" {
+  type    = map(string)
+  default = null
+}
+
 provider "bifrost" {
   endpoint = var.endpoint
   username = var.username
@@ -55,6 +60,7 @@ resource "bifrost_virtual_key" "test" {
   is_active        = true
   calendar_aligned = var.calendar_aligned
   content_logging  = var.content_logging
+  metadata         = var.metadata
 
   budgets = [
     {

@@ -7,15 +7,26 @@ Terraform provider for [Bifrost](https://github.com/maximhq/bifrost) — the AI/
 
 ## Compatibility
 
-This provider targets the Bifrost HTTP transport's management API and is built and tested against **Bifrost [v2.3.0](https://github.com/maximhq/bifrost/releases/tag/transports%2Fv2.3.0)** (`bifrost/core` v1.12.0). Bifrost v2.x applies provider and key updates as patches — an omitted field keeps its stored value — so this provider sends an explicit `null` to clear a removed block. v2.x also added the Cloudflare Workers AI provider, configured per key via `cloudflare_key_config`.
+> [!IMPORTANT]
+> The e2e suite runs on every change against each Bifrost version marked "tested" below (the `e2e` job matrix in `.github/workflows/test.yml`). Keep the two lists in sync.
 
-| Bifrost HTTP transport | Supported | Notes |
-|------------------------|:---------:|-------|
-| ≥ 2.3.0                | ✅         | full feature set incl. `cloudflare_key_config` |
-| 1.6.x                  | ⚠️         | untested; no Cloudflare provider |
-| < 1.6.0                | ❌         | incompatible secret wire format; no structured alias config |
+| Bifrost HTTP transport | Status | Notes |
+|------------------------|:------:|-------|
+| [v2.9.0](https://github.com/maximhq/bifrost/releases/tag/transports%2Fv2.9.0) | ✅ tested | latest release; full feature set |
+| v2.4.0 – v2.8.x        | ✅ supported | full feature set; not run in CI |
+| [v2.3.0](https://github.com/maximhq/bifrost/releases/tag/transports%2Fv2.3.0) | ✅ tested | oldest supported; see feature notes below |
+| 1.6.x                  | ⚠️ untested | no Cloudflare provider |
+| < 1.6.0                | ❌ | incompatible secret wire format; no structured alias config |
 
-Bifrost v2.x locks the management API until an admin account exists. Seed it with `governance.auth_config` in `config.json` (or the `BIFROST_SETUP_TOKEN` setup flow) and pass those credentials as `username`/`password`. Admin passwords must be 12+ characters with upper- and lower-case letters, a digit, and a special character. The e2e suite runs against `maximhq/bifrost:v2.3.0`.
+Features that need a newer Bifrost than v2.3.0:
+
+| Feature | Needs | On older versions |
+|---------|-------|-------------------|
+| `bifrost_virtual_key.metadata` | v2.4.0 | the server ignores it, so a configured value shows as drift on every plan |
+
+Bifrost v2.x applies provider and key updates as patches — an omitted field keeps its stored value — so this provider sends an explicit `null` to clear a removed block. Since v2.4.0 Bifrost masks literal `network_config.extra_headers` values on read; the provider keeps the configured value in state, so a value changed outside Terraform is not detected.
+
+Bifrost v2.x locks the management API until an admin account exists. Seed it with `governance.auth_config` in `config.json` (or the `BIFROST_SETUP_TOKEN` setup flow) and pass those credentials as `username`/`password`. Admin passwords must be 12+ characters with upper- and lower-case letters, a digit, and a special character.
 
 ## Resource Coverage
 
@@ -37,7 +48,7 @@ Teams and customers are excluded — they are Bifrost enterprise features and ou
 ### Notes
 
 - Inline `budget` and `rate_limit` blocks **are** supported on `bifrost_virtual_key`. The ❌ for the standalone variants refers to the top-level governance resources that can be created independently and referenced by ID across virtual keys and provider configs.
-- `bifrost_mcp_client` supports the `none` and `headers` auth types; OAuth, per-user and token-exchange clients need an interactive flow and are out of scope. Bifrost returns header values redacted, so the configured values are kept in state. The e2e suite runs against v2.3.0; the MCP client and virtual-key MCP request handling used here is unchanged in v2.4.0.
+- `bifrost_mcp_client` supports the `none` and `headers` auth types; OAuth, per-user and token-exchange clients need an interactive flow and are out of scope. Bifrost returns header values redacted, so the configured values are kept in state.
 - A virtual key's MCP access is set with `bifrost_virtual_key.mcp_configs`. Bifrost keeps a key's MCP access when an update omits it, so the provider always sends the list when the attribute is set: it is authoritative and `[]` removes all access. When the attribute is not set, MCP access is not managed and is left as it is in Bifrost.
 - Data sources: **0 / N/A** — none implemented yet.
 - Provider-defined functions: **0 / N/A** — none implemented yet.

@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -54,6 +55,7 @@ type VirtualKeyResourceModel struct {
 	RateLimit       *VKRateLimitModel       `tfsdk:"rate_limit"`
 	CalendarAligned types.Bool              `tfsdk:"calendar_aligned"`
 	ContentLogging  types.String            `tfsdk:"content_logging"`
+	Metadata        types.Map               `tfsdk:"metadata"`
 }
 
 const (
@@ -218,9 +220,10 @@ func (r *VirtualKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"provider_configs": schema.ListNestedAttribute{
 				MarkdownDescription: "Per-provider configuration restrictions. Each entry binds an upstream provider, " +
-					"its allowed models, optional key IDs, and an optional budget/rate-limit override.",
+					"its allowed models, optional key IDs, and an optional budget/rate-limit override. Each provider may appear once.",
 				Description: "Per-provider configuration restrictions for this virtual key.",
 				Optional:    true,
+				Validators:  []validator.List{uniqueProviderConfigs{}},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"provider": schema.StringAttribute{
@@ -288,6 +291,13 @@ func (r *VirtualKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"budgets":    budgetsSchema,
 			"rate_limit": rateLimitSchema,
+			"metadata": schema.MapAttribute{
+				MarkdownDescription: "Key-value labels for the virtual key (Bifrost v2.4.0+). Keys are 1-256 letters, digits, " +
+					"`.`, `_` or `-`; values up to 512 characters; at most 50 entries.",
+				Description: "Key-value labels for the virtual key (Bifrost v2.4.0+).",
+				Optional:    true,
+				ElementType: types.StringType,
+			},
 			"calendar_aligned": schema.BoolAttribute{
 				MarkdownDescription: "Reset all of this key's budgets (including per-provider-config ones) at calendar " +
 					"boundaries in UTC (start of day/week/month/quarter/year) instead of on a rolling window. " +
@@ -424,7 +434,7 @@ func (r *VirtualKeyResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	tflog.Debug(ctx, "updating Bifrost virtual key", map[string]any{"id": state.ID.ValueString()})
 
-	updateReq := vkModelToUpdateRequest(plan)
+	updateReq := vkModelToUpdateRequest(plan, state)
 	if plan.MCPConfigs != nil {
 		current, err := r.client.GetVirtualKey(ctx, state.ID.ValueString())
 		if err != nil {
@@ -506,10 +516,11 @@ func vkModelToCreateRequest(m VirtualKeyResourceModel) bifrostclient.CreateVirtu
 		req.ProviderConfigs = append(req.ProviderConfigs, modelToVKProviderConfigCreate(pc))
 	}
 	req.MCPConfigs = modelToVKMCPConfigs(m.MCPConfigs, nil)
+	req.Metadata = stringMapValues(m.Metadata)
 	return req
 }
 
-func vkModelToUpdateRequest(m VirtualKeyResourceModel) bifrostclient.UpdateVirtualKeyRequest {
+func vkModelToUpdateRequest(m, state VirtualKeyResourceModel) bifrostclient.UpdateVirtualKeyRequest {
 	name := m.Name.ValueString()
 	desc := m.Description.ValueString()
 	req := bifrostclient.UpdateVirtualKeyRequest{
@@ -554,6 +565,14 @@ func vkModelToUpdateRequest(m VirtualKeyResourceModel) bifrostclient.UpdateVirtu
 
 	for _, pc := range m.ProviderConfigs {
 		req.ProviderConfigs = append(req.ProviderConfigs, modelToVKProviderConfigCreate(pc))
+	}
+
+	// Bifrost keeps metadata when the field is omitted, so a removed attribute
+	// is sent as an empty map to clear it.
+	if md := stringMapValues(m.Metadata); md != nil {
+		req.Metadata = &md
+	} else if !state.Metadata.IsNull() {
+		req.Metadata = &map[string]string{}
 	}
 	return req
 }
@@ -679,6 +698,12 @@ func vkResponseToModel(apiResp *bifrostclient.VirtualKeyResponse, prior *Virtual
 	}
 	m.Budgets = apiRespToBudgets(apiResp.Budgets, priorBudgets)
 	m.RateLimit = apiRespToRateLimitModel(apiResp.RateLimit)
+	m.Metadata = types.MapNull(types.StringType)
+	if len(apiResp.Metadata) > 0 {
+		m.Metadata, _ = types.MapValueFrom(context.Background(), types.StringType, apiResp.Metadata)
+	} else if prior != nil && !prior.Metadata.IsNull() && !prior.Metadata.IsUnknown() {
+		m.Metadata = types.MapValueMust(types.StringType, map[string]attr.Value{})
+	}
 	if prior != nil && prior.MCPConfigs != nil {
 		m.MCPConfigs = apiRespToMCPConfigs(apiResp.MCPConfigs, prior.MCPConfigs)
 	}
@@ -868,5 +893,57 @@ func contentLoggingFromAPI(v *bool) types.String {
 		return types.StringValue(contentLoggingDisabled)
 	default:
 		return types.StringValue(contentLoggingEnabled)
+	}
+}
+
+// stringMapValues returns the known string values of m, or nil when m is null
+// or unknown.
+func stringMapValues(m types.Map) map[string]string {
+	if m.IsNull() || m.IsUnknown() {
+		return nil
+	}
+	out := make(map[string]string, len(m.Elements()))
+	for k, v := range m.Elements() {
+		if s, ok := v.(types.String); ok {
+			out[k] = s.ValueString()
+		}
+	}
+	return out
+}
+
+// uniqueProviderConfigs rejects provider_configs naming a provider twice:
+// Bifrost v2.6.0+ refuses it, and earlier versions keep only one of them.
+type uniqueProviderConfigs struct{}
+
+func (uniqueProviderConfigs) Description(_ context.Context) string {
+	return "each provider may appear only once"
+}
+
+func (v uniqueProviderConfigs) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (uniqueProviderConfigs) ValidateList(_ context.Context, req validator.ListRequest, resp *validator.ListResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	seen := map[string]bool{}
+	for i, el := range req.ConfigValue.Elements() {
+		obj, ok := el.(types.Object)
+		if !ok || obj.IsNull() || obj.IsUnknown() {
+			continue
+		}
+		p, ok := obj.Attributes()["provider"].(types.String)
+		if !ok || p.IsNull() || p.IsUnknown() {
+			continue
+		}
+		if seen[p.ValueString()] {
+			resp.Diagnostics.AddAttributeError(
+				req.Path.AtListIndex(i).AtName("provider"),
+				"Duplicate provider config",
+				fmt.Sprintf("Provider %q appears more than once in provider_configs. A virtual key holds one config per provider.", p.ValueString()),
+			)
+		}
+		seen[p.ValueString()] = true
 	}
 }

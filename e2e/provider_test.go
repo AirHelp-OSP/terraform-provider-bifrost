@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,59 @@ func TestBifrostProviderResource_AllowPrivateNetwork_Update(t *testing.T) {
 	if !strings.Contains(err.Error(), "private IP addresses are not") {
 		t.Errorf("expected the SSRF rejection in the update error, got: %v", err)
 	}
+}
+
+// TestBifrostProviderExtraHeaders guards against perpetual diffs on
+// network_config.extra_headers: Bifrost v2.4.0+ returns literal header values
+// as "<REDACTED>" and only env references as written. Earlier versions return
+// them as written, which must plan cleanly too.
+func TestBifrostProviderExtraHeaders(t *testing.T) {
+	tfDir := test_structure.CopyTerraformFolderToTemp(t, ".", "testdata/provider")
+
+	const providerName = "openai-headers-e2e"
+	opts := modelLimitOptions(tfDir, map[string]interface{}{
+		"provider_name": providerName,
+		"extra_headers": map[string]string{"X-Team": "platform", "X-Home": "env.HOME"},
+	})
+	defer terraform.Destroy(t, opts)
+
+	terraform.Apply(t, opts)
+	headers := getProviderExtraHeaders(t, providerName)
+	if masked := headers["X-Team"] != "platform"; masked != bifrostAtLeast("v2.4.0") {
+		t.Errorf("X-Team masked = %v, want masking only on Bifrost v2.4.0+ (got %q)", masked, headers["X-Team"])
+	}
+	if headers["X-Home"] != "env.HOME" {
+		t.Errorf("X-Home: got %q, want the env reference back", headers["X-Home"])
+	}
+	assertCleanPlan(t, opts, "create with extra_headers")
+
+	opts.Vars["extra_headers"] = map[string]string{"X-Team": "data", "X-New": "1"}
+	terraform.Apply(t, opts)
+	if headers := getProviderExtraHeaders(t, providerName); len(headers) != 2 || headers["X-Home"] != "" || headers["X-New"] == "" {
+		t.Errorf("after update: got headers %v, want X-Team and X-New", headers)
+	}
+	assertCleanPlan(t, opts, "update extra_headers")
+
+	opts.Vars["extra_headers"] = nil
+	terraform.Apply(t, opts)
+	if headers := getProviderExtraHeaders(t, providerName); len(headers) != 0 {
+		t.Errorf("after removal: got headers %v, want none", headers)
+	}
+	assertCleanPlan(t, opts, "remove extra_headers")
+}
+
+func getProviderExtraHeaders(t *testing.T, name string) map[string]string {
+	t.Helper()
+	var p struct {
+		NetworkConfig struct {
+			ExtraHeaders map[string]string `json:"extra_headers"`
+		} `json:"network_config"`
+	}
+	body := bifrostGet(t, "/api/providers/"+name)
+	if err := json.Unmarshal(body, &p); err != nil {
+		t.Fatalf("decode provider: %v (body=%s)", err, string(body))
+	}
+	return p.NetworkConfig.ExtraHeaders
 }
 
 // TestBifrostProviderResource_Import exercises the full import lifecycle:

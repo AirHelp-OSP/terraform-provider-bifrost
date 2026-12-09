@@ -74,6 +74,13 @@ func TestBifrostProviderKeyResource(t *testing.T) {
 	if _, err := terraform.RunTerraformCommandE(t, opts, "state", "rm", "bifrost_provider_key.primary"); err != nil {
 		t.Fatalf("state rm primary: %v", err)
 	}
+
+	// Creating a key whose name is taken (409 on Bifrost v2.x) must point at import.
+	if out, err := terraform.ApplyE(t, opts); err == nil {
+		t.Error("expected apply to fail on the untracked primary key, got success")
+	} else if !strings.Contains(out, "Provider key already exists") {
+		t.Errorf("expected the import hint, got: %v (out=%s)", err, out)
+	}
 	importID := fmt.Sprintf("%s:primary", providerName)
 	importArgs := append([]string{"import"}, terraform.FormatTerraformVarsAsArgs(opts.Vars)...)
 	importArgs = append(importArgs, "bifrost_provider_key.primary", importID)

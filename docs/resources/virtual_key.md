@@ -21,6 +21,11 @@ resource "bifrost_virtual_key" "team_key" {
   calendar_aligned = true
   content_logging  = "disabled"
 
+  metadata = {
+    team = "alpha"
+    env  = "prod"
+  }
+
   budgets = [
     {
       max_limit      = 500.0
@@ -82,7 +87,8 @@ output "virtual_key_id" {
 - `description` (String) Optional description.
 - `is_active` (Boolean) Whether the virtual key is active. Defaults to `true`.
 - `mcp_configs` (Attributes List) MCP clients this key may use, and which of their tools. When set, the list is authoritative: clients missing from it lose access, and `[]` removes all MCP access. When not set, the key's MCP access is not managed by Terraform and is left as it is in Bifrost; removing the attribute does not revoke access. Clients with `allow_by_default` are usable by keys without an entry for them. Replacing a `bifrost_mcp_client` drops its entries, which the next apply restores. (see [below for nested schema](#nestedatt--mcp_configs))
-- `provider_configs` (Attributes List) Per-provider configuration restrictions. Each entry binds an upstream provider, its allowed models, optional key IDs, and an optional budget/rate-limit override. (see [below for nested schema](#nestedatt--provider_configs))
+- `metadata` (Map of String) Key-value labels for the virtual key (Bifrost v2.4.0+). Keys are 1-256 letters, digits, `.`, `_` or `-`; values up to 512 characters; at most 50 entries.
+- `provider_configs` (Attributes List) Per-provider configuration restrictions. Each entry binds an upstream provider, its allowed models, optional key IDs, and an optional budget/rate-limit override. Each provider may appear once. (see [below for nested schema](#nestedatt--provider_configs))
 - `rate_limit` (Attributes) Rate-limit configuration. Reset durations accept Bifrost duration strings such as `1m` or `1h`. (see [below for nested schema](#nestedatt--rate_limit))
 - `team_id` (String) Team UUID to associate with this key. **Mutually exclusive** with `customer_id`. _Note: teams are an enterprise feature._
 
