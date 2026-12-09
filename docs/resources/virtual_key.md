@@ -44,6 +44,15 @@ resource "bifrost_virtual_key" "team_key" {
       weight   = 0.3
     }
   ]
+
+  # Authoritative when set: [] removes all MCP access. Leave it unset to
+  # manage MCP access outside Terraform.
+  mcp_configs = [
+    {
+      mcp_client_name  = bifrost_mcp_client.docs.name
+      tools_to_execute = ["search"]
+    },
+  ]
 }
 
 output "virtual_key_value" {
@@ -70,6 +79,7 @@ output "virtual_key_id" {
 - `customer_id` (String) Customer UUID to associate with this key. **Mutually exclusive** with `team_id`. _Note: customers are an enterprise feature._
 - `description` (String) Optional description.
 - `is_active` (Boolean) Whether the virtual key is active. Defaults to `true`.
+- `mcp_configs` (Attributes List) MCP clients this key may use, and which of their tools. When set, the list is authoritative: clients missing from it lose access, and `[]` removes all MCP access. When not set, the key's MCP access is not managed by Terraform and is left as it is in Bifrost; removing the attribute does not revoke access. Clients with `allow_by_default` are usable by keys without an entry for them. Replacing a `bifrost_mcp_client` drops its entries, which the next apply restores. (see [below for nested schema](#nestedatt--mcp_configs))
 - `provider_configs` (Attributes List) Per-provider configuration restrictions. Each entry binds an upstream provider, its allowed models, optional key IDs, and an optional budget/rate-limit override. (see [below for nested schema](#nestedatt--provider_configs))
 - `rate_limit` (Attributes) Rate-limit configuration. Reset durations accept Bifrost duration strings such as `1m` or `1h`. (see [below for nested schema](#nestedatt--rate_limit))
 - `team_id` (String) Team UUID to associate with this key. **Mutually exclusive** with `customer_id`. _Note: teams are an enterprise feature._
@@ -90,6 +100,15 @@ Required:
 Optional:
 
 - `calendar_aligned` (Boolean, Deprecated) **Deprecated**: Bifrost ignores calendar alignment on individual budgets. Use the virtual key's top-level `calendar_aligned` instead.
+
+
+<a id="nestedatt--mcp_configs"></a>
+### Nested Schema for `mcp_configs`
+
+Required:
+
+- `mcp_client_name` (String) Name of the MCP client (`bifrost_mcp_client.name`).
+- `tools_to_execute` (List of String) Tools of the client this key may call. `["*"]` allows all; `[]` allows none.
 
 
 <a id="nestedatt--provider_configs"></a>

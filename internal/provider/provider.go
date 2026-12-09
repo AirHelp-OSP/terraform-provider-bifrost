@@ -171,6 +171,7 @@ func (p *BifrostProvider) Resources(_ context.Context) []func() resource.Resourc
 		resources.NewProviderKeyResource,
 		resources.NewVirtualKeyResource,
 		resources.NewModelLimitResource,
+		resources.NewMCPClientResource,
 	}
 }
 

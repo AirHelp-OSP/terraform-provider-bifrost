@@ -29,6 +29,15 @@ resource "bifrost_virtual_key" "team_key" {
       weight   = 0.3
     }
   ]
+
+  # Authoritative when set: [] removes all MCP access. Leave it unset to
+  # manage MCP access outside Terraform.
+  mcp_configs = [
+    {
+      mcp_client_name  = bifrost_mcp_client.docs.name
+      tools_to_execute = ["search"]
+    },
+  ]
 }
 
 output "virtual_key_value" {
