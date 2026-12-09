@@ -4,6 +4,7 @@ resource "bifrost_virtual_key" "team_key" {
   description      = "Virtual key for Team Alpha with monthly budget"
   is_active        = true
   calendar_aligned = true
+  content_logging  = "disabled"
 
   budgets = [
     {

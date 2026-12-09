@@ -9,11 +9,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -51,7 +53,14 @@ type VirtualKeyResourceModel struct {
 	Budgets         []VKBudgetModel         `tfsdk:"budgets"`
 	RateLimit       *VKRateLimitModel       `tfsdk:"rate_limit"`
 	CalendarAligned types.Bool              `tfsdk:"calendar_aligned"`
+	ContentLogging  types.String            `tfsdk:"content_logging"`
 }
+
+const (
+	contentLoggingInherit  = "inherit"
+	contentLoggingEnabled  = "enabled"
+	contentLoggingDisabled = "disabled"
+)
 
 type VKProviderConfigModel struct {
 	Provider      types.String      `tfsdk:"provider"`
@@ -288,6 +297,24 @@ func (r *VirtualKeyResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
 			},
+			"content_logging": schema.StringAttribute{
+				MarkdownDescription: "Content logging for this key's traffic (`disable_content_logging` in the Bifrost API): " +
+					"`inherit` (default) applies the gateway setting. `disabled` keeps request and response content out of " +
+					"the log store and out of OpenTelemetry export only: other observability connectors follow their own " +
+					"content logging setting, the log row is still written without content, with " +
+					"`retain_content_in_object_storage` on an object-storage-backed log store the full payload is still kept " +
+					"there as hidden content, and when `allow_per_request_content_storage_override` is on the " +
+					"`x-bf-disable-content-logging` request header takes precedence for the log store. `enabled` forces " +
+					"content into the log store even when the gateway setting disables it; observability connectors keep " +
+					"their own setting.",
+				Description: "Content logging for this key's traffic: inherit (default), enabled or disabled.",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(contentLoggingInherit),
+				Validators: []validator.String{
+					stringvalidator.OneOf(contentLoggingInherit, contentLoggingEnabled, contentLoggingDisabled),
+				},
+			},
 		},
 	}
 }
@@ -460,6 +487,7 @@ func vkModelToCreateRequest(m VirtualKeyResourceModel) bifrostclient.CreateVirtu
 		v := m.IsActive.ValueBool()
 		req.IsActive = &v
 	}
+	req.DisableContentLogging = contentLoggingToAPI(m.ContentLogging)
 	if !m.TeamID.IsNull() && !m.TeamID.IsUnknown() && m.TeamID.ValueString() != "" {
 		v := m.TeamID.ValueString()
 		req.TeamID = &v
@@ -494,6 +522,8 @@ func vkModelToUpdateRequest(m VirtualKeyResourceModel) bifrostclient.UpdateVirtu
 		v := m.IsActive.ValueBool()
 		req.IsActive = &v
 	}
+
+	req.DisableContentLogging = contentLoggingToAPI(m.ContentLogging)
 
 	// team_id and customer_id are always sent so a removed config attribute
 	// becomes a JSON null on the wire, which Bifrost treats as an explicit
@@ -621,6 +651,7 @@ func vkResponseToModel(apiResp *bifrostclient.VirtualKeyResponse, prior *Virtual
 		Description:     types.StringValue(apiResp.Description),
 		IsActive:        types.BoolValue(apiResp.IsActive),
 		CalendarAligned: types.BoolValue(apiResp.CalendarAligned),
+		ContentLogging:  contentLoggingFromAPI(apiResp.DisableContentLogging),
 	}
 
 	if apiResp.Value != "" {
@@ -816,4 +847,26 @@ func apiRespToKeyIDs(pc bifrostclient.VKProviderConfigResponse, prior []types.St
 		return prior
 	}
 	return out
+}
+
+func contentLoggingToAPI(v types.String) *bool {
+	switch v.ValueString() {
+	case contentLoggingEnabled:
+		return new(false)
+	case contentLoggingDisabled:
+		return new(true)
+	default:
+		return nil
+	}
+}
+
+func contentLoggingFromAPI(v *bool) types.String {
+	switch {
+	case v == nil:
+		return types.StringValue(contentLoggingInherit)
+	case *v:
+		return types.StringValue(contentLoggingDisabled)
+	default:
+		return types.StringValue(contentLoggingEnabled)
+	}
 }

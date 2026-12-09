@@ -127,6 +127,76 @@ func TestApiRespToKeyIDs(t *testing.T) {
 	}
 }
 
+func TestVKModelToCreateRequest_ContentLogging(t *testing.T) {
+	cases := map[string]struct {
+		in     string
+		want   string
+		absent bool
+	}{
+		"inherit is omitted": {in: contentLoggingInherit, absent: true},
+		"enabled":            {in: contentLoggingEnabled, want: `"disable_content_logging":false`},
+		"disabled":           {in: contentLoggingDisabled, want: `"disable_content_logging":true`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body, err := json.Marshal(vkModelToCreateRequest(VirtualKeyResourceModel{ContentLogging: types.StringValue(tc.in)}))
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if tc.absent {
+				if strings.Contains(string(body), "disable_content_logging") {
+					t.Errorf("create payload must omit disable_content_logging for inherit, got %s", body)
+				}
+				return
+			}
+			if !strings.Contains(string(body), tc.want) {
+				t.Errorf("create payload must contain %s, got %s", tc.want, body)
+			}
+		})
+	}
+}
+
+func TestVKModelToUpdateRequest_ContentLogging(t *testing.T) {
+	cases := map[string]struct {
+		in   string
+		want string
+	}{
+		"inherit sends null": {contentLoggingInherit, `"disable_content_logging":null`},
+		"enabled":            {contentLoggingEnabled, `"disable_content_logging":false`},
+		"disabled":           {contentLoggingDisabled, `"disable_content_logging":true`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body, err := json.Marshal(vkModelToUpdateRequest(VirtualKeyResourceModel{ContentLogging: types.StringValue(tc.in)}))
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if !strings.Contains(string(body), tc.want) {
+				t.Errorf("update payload must contain %s, got %s", tc.want, body)
+			}
+		})
+	}
+}
+
+func TestVKResponseToModel_ContentLogging(t *testing.T) {
+	cases := map[string]struct {
+		in   *bool
+		want string
+	}{
+		"null is inherit":  {nil, contentLoggingInherit},
+		"false is enabled": {new(false), contentLoggingEnabled},
+		"true is disabled": {new(true), contentLoggingDisabled},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := vkResponseToModel(&bifrostclient.VirtualKeyResponse{DisableContentLogging: tc.in}, nil)
+			if got := m.ContentLogging.ValueString(); got != tc.want {
+				t.Errorf("content_logging = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func mcpConfigResponse(id uint, name string, tools ...string) bifrostclient.VKMCPConfigResponse {
 	c := bifrostclient.VKMCPConfigResponse{ID: id, ToolsToExecute: tools}
 	c.MCPClient.Name = name
