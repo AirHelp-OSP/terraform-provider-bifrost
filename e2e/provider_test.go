@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,74 @@ func TestBifrostProviderResource(t *testing.T) {
 	// Verify idempotence: re-plan with the same config produces no changes.
 	if exitCode := terraform.PlanExitCode(t, opts); exitCode != 0 {
 		t.Errorf("plan after apply: expected no changes (exit 0), got exit %d", exitCode)
+	}
+}
+
+func privateNetworkOpts(t *testing.T, providerName string, allowPrivateNetwork bool) *terraform.Options {
+	return &terraform.Options{
+		TerraformDir:             test_structure.CopyTerraformFolderToTemp(t, ".", "testdata/provider_private_network"),
+		TerraformBinary:          "tofu",
+		RetryableTerraformErrors: bifrostRetryable,
+		MaxRetries:               3,
+		TimeBetweenRetries:       2 * time.Second,
+		EnvVars: map[string]string{
+			"TF_CLI_CONFIG_FILE": tofuRCPath,
+		},
+		Vars: map[string]interface{}{
+			"endpoint":              bifrostEndpoint,
+			"username":              bifrostUsername,
+			"password":              bifrostPassword,
+			"provider_name":         providerName,
+			"allow_private_network": allowPrivateNetwork,
+		},
+	}
+}
+
+func TestBifrostProviderResource_AllowPrivateNetwork(t *testing.T) {
+	opts := privateNetworkOpts(t, "openai-private-e2e", true)
+	defer terraform.Destroy(t, opts)
+
+	terraform.Apply(t, opts)
+
+	if got := terraform.Output(t, opts, "allow_private_network"); got != "true" {
+		t.Errorf("allow_private_network: got %q, want %q", got, "true")
+	}
+	if exitCode := terraform.PlanExitCode(t, opts); exitCode != 0 {
+		t.Errorf("plan after apply: expected no changes (exit 0), got exit %d", exitCode)
+	}
+}
+
+func TestBifrostProviderResource_AllowPrivateNetwork_Enforced(t *testing.T) {
+	opts := privateNetworkOpts(t, "openai-private-denied-e2e", false)
+	defer terraform.Destroy(t, opts)
+
+	_, err := terraform.ApplyE(t, opts)
+	if err == nil {
+		t.Fatal("apply with a private base URL and allow_private_network=false must fail")
+	}
+	// tofu wraps long diagnostics across lines, so match a stable prefix only.
+	if !strings.Contains(err.Error(), "Error creating provider") || !strings.Contains(err.Error(), "private IP addresses are not") {
+		t.Errorf("expected the SSRF rejection in the error, got: %v", err)
+	}
+}
+
+// Bifrost replaces network_config wholesale on PUT, so an omitted (false) flag
+// must re-trigger its SSRF check.
+func TestBifrostProviderResource_AllowPrivateNetwork_Update(t *testing.T) {
+	opts := privateNetworkOpts(t, "openai-private-update-e2e", true)
+	defer terraform.Destroy(t, opts)
+
+	if _, err := terraform.ApplyE(t, opts); err != nil {
+		t.Fatalf("apply with allow_private_network=true must succeed: %v", err)
+	}
+
+	opts.Vars["allow_private_network"] = false
+	_, err := terraform.ApplyE(t, opts)
+	if err == nil {
+		t.Fatal("flipping allow_private_network off for a private base URL must fail")
+	}
+	if !strings.Contains(err.Error(), "private IP addresses are not") {
+		t.Errorf("expected the SSRF rejection in the update error, got: %v", err)
 	}
 }
 
