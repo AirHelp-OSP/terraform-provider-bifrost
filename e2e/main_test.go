@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -12,10 +13,14 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"golang.org/x/mod/semver"
 )
 
+// defaultBifrostImage is the latest tested release. CI also runs the suite
+// against the oldest supported one by setting BIFROST_IMAGE.
+const defaultBifrostImage = "maximhq/bifrost:v2.9.0@sha256:39bd5dd8eb9c827e23521d8814b7b620e68b6a85e5ba6c6f49f59180893870f5"
+
 const (
-	bifrostImage    = "maximhq/bifrost:v2.3.0"
 	bifrostPort     = "8080/tcp"
 	bifrostUsername = "admin"
 	bifrostPassword = "TestPassword123!"
@@ -34,7 +39,27 @@ var (
 	tofuRCPath      string
 	// mcpServerURL is the test MCP server's URL as seen from Bifrost.
 	mcpServerURL string
+	bifrostImage = cmp.Or(os.Getenv("BIFROST_IMAGE"), defaultBifrostImage)
 )
+
+// requireBifrost skips t when the Bifrost image under test is older than
+// minVersion (e.g. "v2.4.0"), for features that version introduced.
+func requireBifrost(t *testing.T, minVersion string) {
+	t.Helper()
+	if !bifrostAtLeast(minVersion) {
+		t.Skipf("needs Bifrost %s or later, running %s", minVersion, bifrostImage)
+	}
+}
+
+// bifrostAtLeast reports whether the image tag is minVersion or later.
+func bifrostAtLeast(minVersion string) bool {
+	tag := strings.SplitN(bifrostImage, "@", 2)[0]
+	tag = tag[strings.LastIndex(tag, ":")+1:]
+	if !semver.IsValid(tag) {
+		panic(fmt.Sprintf("cannot read a version from BIFROST_IMAGE %q", bifrostImage))
+	}
+	return semver.Compare(tag, minVersion) >= 0
+}
 
 func TestMain(m *testing.M) {
 	os.Exit(run(m))

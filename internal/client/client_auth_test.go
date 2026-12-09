@@ -41,3 +41,19 @@ func TestDoRequestAuthorizationHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestIsAlreadyExists(t *testing.T) {
+	tests := []struct {
+		err  error
+		want bool
+	}{
+		{&APIError{StatusCode: http.StatusConflict, Body: `{"error":{"message":"API key names must be unique across providers. Choose a different name"}}`}, true},
+		{&APIError{StatusCode: http.StatusInternalServerError, Body: "a record with this name already exists"}, true},
+		{&APIError{StatusCode: http.StatusBadRequest, Body: "invalid"}, false},
+	}
+	for _, tt := range tests {
+		if got := IsAlreadyExists(tt.err); got != tt.want {
+			t.Errorf("IsAlreadyExists(%v) = %v, want %v", tt.err, got, tt.want)
+		}
+	}
+}

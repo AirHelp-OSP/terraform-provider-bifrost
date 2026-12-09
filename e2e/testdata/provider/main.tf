@@ -28,6 +28,11 @@ variable "timeout_seconds" {
   default = 30
 }
 
+variable "extra_headers" {
+  type    = map(string)
+  default = null
+}
+
 provider "bifrost" {
   endpoint = var.endpoint
   username = var.username
@@ -45,6 +50,7 @@ resource "bifrost_provider" "test" {
   network_config = {
     base_url                           = "https://api.openai.com/v1"
     default_request_timeout_in_seconds = var.timeout_seconds
+    extra_headers                      = var.extra_headers
   }
 
   concurrency_and_buffer_size = {

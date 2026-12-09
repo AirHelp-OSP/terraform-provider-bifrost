@@ -117,7 +117,7 @@ Optional:
 - `base_url` (String) Override the provider base URL (e.g. for proxies or self-hosted endpoints).
 - `ca_cert_pem` (String, Sensitive) PEM-encoded CA certificate to trust. Bifrost redacts this on `GET`; the prior value is preserved on Read. Supports `env.VAR_NAME` references (Bifrost v1.5.0+).
 - `default_request_timeout_in_seconds` (Number) Request timeout in seconds. Defaults to `30`.
-- `extra_headers` (Map of String) Additional HTTP headers to include in upstream requests.
+- `extra_headers` (Map of String) Additional HTTP headers to include in upstream requests. Values accept `env.VAR_NAME` references. Bifrost masks literal values on read, so a value changed outside Terraform is not detected.
 - `insecure_skip_verify` (Boolean) Disable TLS certificate verification. Defaults to `false`. **Use with caution.**
 - `max_retries` (Number) Maximum retry attempts on upstream failure. Defaults to `0`.
 - `retry_backoff_initial_ms` (Number) Initial retry backoff in milliseconds. Defaults to `500`.

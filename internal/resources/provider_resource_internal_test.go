@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/maximhq/bifrost/core/schemas"
 
@@ -128,5 +129,28 @@ func TestModelToUpdateRequest_BlocksAlwaysSent(t *testing.T) {
 	}
 	if removed.ProxyConfig == nil || removed.ProxyConfig.Type != schemas.NoProxy {
 		t.Errorf("removed proxy_config must be sent as type none, got %+v", removed.ProxyConfig)
+	}
+}
+
+// TestNetworkConfigToModel_RedactedHeadersKeepPrior: Bifrost v2.4.0+ returns
+// literal extra_headers values as "<REDACTED>"; reading that into state would
+// plan a change on every run.
+func TestNetworkConfigToModel_RedactedHeadersKeepPrior(t *testing.T) {
+	prior := &ProviderResourceModel{NetworkConfig: &NetworkConfigModel{
+		ExtraHeaders: types.MapValueMust(types.StringType, map[string]attr.Value{
+			"X-Team": types.StringValue("platform"),
+		}),
+	}}
+	nc := schemas.NetworkConfig{ExtraHeaders: map[string]string{
+		"X-Team":   "<REDACTED>",
+		"X-Ref":    "env.TEAM",
+		"X-Remote": "<REDACTED>",
+	}}
+	got := networkConfigToModel(nc, prior).model.ExtraHeaders.Elements()
+	want := map[string]string{"X-Team": "platform", "X-Ref": "env.TEAM", "X-Remote": "<REDACTED>"}
+	for k, v := range want {
+		if s, ok := got[k].(types.String); !ok || s.ValueString() != v {
+			t.Errorf("%s: got %v, want %q", k, got[k], v)
+		}
 	}
 }

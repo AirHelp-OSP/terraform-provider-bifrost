@@ -6,6 +6,11 @@ resource "bifrost_virtual_key" "team_key" {
   calendar_aligned = true
   content_logging  = "disabled"
 
+  metadata = {
+    team = "alpha"
+    env  = "prod"
+  }
+
   budgets = [
     {
       max_limit      = 500.0

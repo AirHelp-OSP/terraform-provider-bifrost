@@ -126,15 +126,15 @@ func IsConflict(err error) bool {
 	return false
 }
 
-// IsAlreadyExists reports whether err is a Bifrost "a record with this name
-// already exists" rejection. Bifrost surfaces this as an HTTP 500 (not 409),
-// so we match on the message body rather than the status code: a name
+// IsAlreadyExists reports whether err is a Bifrost name-collision rejection:
+// a 409 (v2.x), or a 500 whose body says "already exists" (v1.x). A name
 // collision means the record exists server-side but isn't tracked in
 // Terraform state, which the caller turns into import guidance.
 func IsAlreadyExists(err error) bool {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
-		return strings.Contains(strings.ToLower(apiErr.Body), "already exists")
+		return apiErr.StatusCode == http.StatusConflict ||
+			strings.Contains(strings.ToLower(apiErr.Body), "already exists")
 	}
 	return false
 }
@@ -385,6 +385,7 @@ type VirtualKeyResponse struct {
 	RateLimit             *VKRateLimit               `json:"rate_limit,omitempty"`
 	CalendarAligned       bool                       `json:"calendar_aligned"`
 	DisableContentLogging *bool                      `json:"disable_content_logging,omitempty"`
+	Metadata              map[string]string          `json:"metadata,omitempty"`
 }
 
 // createVKResponse wraps the create VK API response envelope.
@@ -410,6 +411,7 @@ type CreateVirtualKeyRequest struct {
 	IsActive              *bool                    `json:"is_active,omitempty"`
 	CalendarAligned       bool                     `json:"calendar_aligned,omitempty"`
 	DisableContentLogging *bool                    `json:"disable_content_logging,omitempty"`
+	Metadata              map[string]string        `json:"metadata,omitempty"`
 }
 
 // UpdateVirtualKeyRequest is the payload for PUT /api/governance/virtual-keys/{id}.
@@ -427,9 +429,9 @@ type CreateVirtualKeyRequest struct {
 //   - empty non-nil slice marshals to `[]` → server clears all VK budgets
 //   - populated slice → reconcile
 //
-// MCPConfigs is a pointer for the same reason: Bifrost keeps a key's MCP
-// access when the field is omitted, so nil leaves it alone and a pointer to an
-// empty list removes it.
+// MCPConfigs and Metadata are pointers for the same reason: Bifrost keeps the
+// stored value when the field is omitted, so nil leaves it alone and a pointer
+// to an empty value removes it.
 //
 // `omitempty` is intentionally NOT set on Budgets: Go's encoder treats both nil
 // and empty slices as "empty" for omitempty purposes, which would collapse the
@@ -446,6 +448,7 @@ type UpdateVirtualKeyRequest struct {
 	RateLimit       *VKRateLimit             `json:"rate_limit,omitempty"`
 	IsActive        *bool                    `json:"is_active,omitempty"`
 	CalendarAligned *bool                    `json:"calendar_aligned,omitempty"`
+	Metadata        *map[string]string       `json:"metadata,omitempty"`
 	// No omitempty: Bifrost reads an omitted field as "unchanged" and null as "inherit".
 	DisableContentLogging *bool `json:"disable_content_logging"`
 }

@@ -101,3 +101,29 @@ resource "bifrost_virtual_key" "test" {
 		},
 	})
 }
+
+// TestAccVirtualKey_DuplicateProviderConfig verifies a provider named twice in
+// provider_configs is rejected at plan time; Bifrost v2.6.0+ refuses it.
+func TestAccVirtualKey_DuplicateProviderConfig(t *testing.T) {
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: provider.ProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: `
+provider "bifrost" {
+  endpoint = "http://example.invalid"
+}
+
+resource "bifrost_virtual_key" "test" {
+  name = "test"
+  provider_configs = [
+    { provider = "openai", allowed_models = ["*"] },
+    { provider = "openai", allowed_models = ["gpt-4o"] },
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`(?s)Duplicate provider config.*"openai"`),
+			},
+		},
+	})
+}
