@@ -84,14 +84,13 @@ In the Terraform provider file nothing needs to be changed.
 
 ## Releasing
 
-Releases are cut by pushing an annotated `vX.Y.Z` tag. The `.github/workflows/release.yml` workflow runs [GoReleaser](https://goreleaser.com/) which builds for `darwin/linux/windows/freebsd × amd64/386/arm/arm64`, GPG-signs the checksum file, attaches the registry manifest, and creates a GitHub Release. Required repo secrets:
+Releases are drafted by [Release Drafter](https://github.com/release-drafter/release-drafter): every merge to `master` updates a draft GitHub Release with the merged pull requests, grouped by label. Labels are applied from conventional-commit PR titles (`feat:`, `fix:`, `docs:`, `chore:`/`ci:`/`build:`/`refactor:`); the next version is a minor bump when the draft contains a feature or a `minor` label, a major bump for a `major` label or a `!` title, and a patch bump otherwise. Publishing the draft creates the `vX.Y.Z` tag, which triggers the `.github/workflows/release.yml` workflow. It runs [GoReleaser](https://goreleaser.com/), which builds for `darwin/linux × amd64/arm64`, GPG-signs the checksum file, attaches the registry manifest, and uploads everything to that release, keeping the drafted notes. Required repo secrets:
 
 - `GPG_PRIVATE_KEY` — armored ASCII; the public half must be registered on the `airhelp-osp` Terraform Registry namespace.
 - `PASSPHRASE` — passphrase for that key.
 
 Process:
 
-1. Update `CHANGELOG.md` (move `[Unreleased]` items under a new version heading).
-2. Commit and push to `master`.
-3. Tag: `git tag -a vX.Y.Z -m "vX.Y.Z"` then `git push --tags`.
-4. Watch the `release` workflow finish, then publish the version on the [Terraform Registry](https://registry.terraform.io/providers/airhelp-osp/bifrost).
+1. Open the draft release on GitHub and check the version and notes.
+2. Publish it. Do not push the tag manually; publishing creates it.
+3. Watch the `release` workflow finish, then publish the version on the [Terraform Registry](https://registry.terraform.io/providers/airhelp-osp/bifrost).
