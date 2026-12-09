@@ -19,6 +19,7 @@ resource "bifrost_virtual_key" "team_key" {
   description      = "Virtual key for Team Alpha with monthly budget"
   is_active        = true
   calendar_aligned = true
+  content_logging  = "disabled"
 
   budgets = [
     {
@@ -76,6 +77,7 @@ output "virtual_key_id" {
 
 - `budgets` (Attributes List) Budget configurations. Bifrost v1.5.0+ supports multiple budgets per virtual key (or per provider config) as long as each entry has a unique `reset_duration`. `reset_duration` accepts Bifrost duration strings such as `1d`, `1w`, or `1M`. Sending an empty list clears all existing budgets on update. (see [below for nested schema](#nestedatt--budgets))
 - `calendar_aligned` (Boolean) Reset all of this key's budgets (including per-provider-config ones) at calendar boundaries in UTC (start of day/week/month/quarter/year) instead of on a rolling window. Only applies to `d`, `w`, `M`, `Q` and `Y` durations. Defaults to `false`.
+- `content_logging` (String) Content logging for this key's traffic (`disable_content_logging` in the Bifrost API): `inherit` (default) applies the gateway setting. `disabled` keeps request and response content out of the log store and out of OpenTelemetry export only: other observability connectors follow their own content logging setting, the log row is still written without content, with `retain_content_in_object_storage` on an object-storage-backed log store the full payload is still kept there as hidden content, and when `allow_per_request_content_storage_override` is on the `x-bf-disable-content-logging` request header takes precedence for the log store. `enabled` forces content into the log store even when the gateway setting disables it; observability connectors keep their own setting.
 - `customer_id` (String) Customer UUID to associate with this key. **Mutually exclusive** with `team_id`. _Note: customers are an enterprise feature._
 - `description` (String) Optional description.
 - `is_active` (Boolean) Whether the virtual key is active. Defaults to `true`.

@@ -38,6 +38,11 @@ variable "calendar_aligned" {
   default = false
 }
 
+variable "content_logging" {
+  type    = string
+  default = null
+}
+
 provider "bifrost" {
   endpoint = var.endpoint
   username = var.username
@@ -49,6 +54,7 @@ resource "bifrost_virtual_key" "test" {
   description      = var.description
   is_active        = true
   calendar_aligned = var.calendar_aligned
+  content_logging  = var.content_logging
 
   budgets = [
     {

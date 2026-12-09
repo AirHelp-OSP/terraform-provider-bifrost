@@ -183,6 +183,72 @@ func getVKCalendarAligned(t *testing.T, vkID string) bool {
 	return envelope.VirtualKey.CalendarAligned
 }
 
+func TestBifrostVirtualKeyContentLogging(t *testing.T) {
+	tfDir := test_structure.CopyTerraformFolderToTemp(t, ".", "testdata/virtual_key")
+
+	opts := modelLimitOptions(tfDir, map[string]interface{}{
+		"vk_name":         "e2e-vk-content-logging",
+		"content_logging": "disabled",
+	})
+	defer terraform.Destroy(t, opts)
+
+	terraform.Apply(t, opts)
+	vkID := terraform.Output(t, opts, "vk_id")
+	assertVKDisableContentLogging(t, vkID, "create", new(true))
+	assertCleanPlan(t, opts, "create")
+
+	bifrostPut(t, "/api/governance/virtual-keys/"+vkID, `{"disable_content_logging":false}`)
+	assertDriftDetected(t, opts, "disable_content_logging")
+	terraform.Apply(t, opts)
+	assertVKDisableContentLogging(t, vkID, "drift repair", new(true))
+
+	opts.Vars["content_logging"] = "enabled"
+	terraform.Apply(t, opts)
+	assertVKDisableContentLogging(t, vkID, "enable", new(false))
+	assertCleanPlan(t, opts, "enable")
+
+	delete(opts.Vars, "content_logging")
+	terraform.Apply(t, opts)
+	assertVKDisableContentLogging(t, vkID, "inherit", nil)
+	assertCleanPlan(t, opts, "inherit")
+
+	opts.Vars["content_logging"] = "disabled"
+	terraform.Apply(t, opts)
+	if _, err := terraform.RunTerraformCommandE(t, opts, "state", "rm", "bifrost_virtual_key.test"); err != nil {
+		t.Fatalf("state rm failed: %v", err)
+	}
+	importArgs := append([]string{"import"}, terraform.FormatTerraformVarsAsArgs(opts.Vars)...)
+	importArgs = append(importArgs, "bifrost_virtual_key.test", vkID)
+	if _, err := terraform.RunTerraformCommandE(t, opts, importArgs...); err != nil {
+		t.Fatalf("import failed: %v", err)
+	}
+	assertCleanPlan(t, opts, "import")
+}
+
+func assertVKDisableContentLogging(t *testing.T, vkID, step string, want *bool) {
+	t.Helper()
+	var envelope struct {
+		VirtualKey struct {
+			DisableContentLogging *bool `json:"disable_content_logging"`
+		} `json:"virtual_key"`
+	}
+	body := bifrostGet(t, "/api/governance/virtual-keys/"+vkID)
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("decode virtual key: %v (body=%s)", err, string(body))
+	}
+	got := envelope.VirtualKey.DisableContentLogging
+	if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+		t.Errorf("after %s: disable_content_logging = %s, want %s", step, fmtBoolPtr(got), fmtBoolPtr(want))
+	}
+}
+
+func fmtBoolPtr(v *bool) string {
+	if v == nil {
+		return "null"
+	}
+	return fmt.Sprint(*v)
+}
+
 // TestBifrostVirtualKeyKeyIDs guards that key_ids are read back from Bifrost.
 // They used to be copied from prior state, so keys unassigned outside
 // Terraform never showed up as drift.

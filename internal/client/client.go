@@ -372,18 +372,19 @@ type VKMCPConfigResponse struct {
 
 // VirtualKeyResponse mirrors the TableVirtualKey JSON structure returned by Bifrost.
 type VirtualKeyResponse struct {
-	ID              string                     `json:"id"`
-	Name            string                     `json:"name"`
-	Description     string                     `json:"description,omitempty"`
-	Value           string                     `json:"value"`
-	IsActive        bool                       `json:"is_active"`
-	ProviderConfigs []VKProviderConfigResponse `json:"provider_configs"`
-	MCPConfigs      []VKMCPConfigResponse      `json:"mcp_configs"`
-	TeamID          *string                    `json:"team_id,omitempty"`
-	CustomerID      *string                    `json:"customer_id,omitempty"`
-	Budgets         []VKBudget                 `json:"budgets,omitempty"`
-	RateLimit       *VKRateLimit               `json:"rate_limit,omitempty"`
-	CalendarAligned bool                       `json:"calendar_aligned"`
+	ID                    string                     `json:"id"`
+	Name                  string                     `json:"name"`
+	Description           string                     `json:"description,omitempty"`
+	Value                 string                     `json:"value"`
+	IsActive              bool                       `json:"is_active"`
+	ProviderConfigs       []VKProviderConfigResponse `json:"provider_configs"`
+	MCPConfigs            []VKMCPConfigResponse      `json:"mcp_configs"`
+	TeamID                *string                    `json:"team_id,omitempty"`
+	CustomerID            *string                    `json:"customer_id,omitempty"`
+	Budgets               []VKBudget                 `json:"budgets,omitempty"`
+	RateLimit             *VKRateLimit               `json:"rate_limit,omitempty"`
+	CalendarAligned       bool                       `json:"calendar_aligned"`
+	DisableContentLogging *bool                      `json:"disable_content_logging,omitempty"`
 }
 
 // createVKResponse wraps the create VK API response envelope.
@@ -398,16 +399,17 @@ type getVKResponse struct {
 
 // CreateVirtualKeyRequest is the payload for POST /api/governance/virtual-keys.
 type CreateVirtualKeyRequest struct {
-	Name            string                   `json:"name"`
-	Description     string                   `json:"description,omitempty"`
-	ProviderConfigs []VKProviderConfigCreate `json:"provider_configs,omitempty"`
-	MCPConfigs      []VKMCPConfig            `json:"mcp_configs,omitempty"`
-	TeamID          *string                  `json:"team_id,omitempty"`
-	CustomerID      *string                  `json:"customer_id,omitempty"`
-	Budgets         []VKBudget               `json:"budgets,omitempty"`
-	RateLimit       *VKRateLimit             `json:"rate_limit,omitempty"`
-	IsActive        *bool                    `json:"is_active,omitempty"`
-	CalendarAligned bool                     `json:"calendar_aligned,omitempty"`
+	Name                  string                   `json:"name"`
+	Description           string                   `json:"description,omitempty"`
+	ProviderConfigs       []VKProviderConfigCreate `json:"provider_configs,omitempty"`
+	MCPConfigs            []VKMCPConfig            `json:"mcp_configs,omitempty"`
+	TeamID                *string                  `json:"team_id,omitempty"`
+	CustomerID            *string                  `json:"customer_id,omitempty"`
+	Budgets               []VKBudget               `json:"budgets,omitempty"`
+	RateLimit             *VKRateLimit             `json:"rate_limit,omitempty"`
+	IsActive              *bool                    `json:"is_active,omitempty"`
+	CalendarAligned       bool                     `json:"calendar_aligned,omitempty"`
+	DisableContentLogging *bool                    `json:"disable_content_logging,omitempty"`
 }
 
 // UpdateVirtualKeyRequest is the payload for PUT /api/governance/virtual-keys/{id}.
@@ -444,6 +446,8 @@ type UpdateVirtualKeyRequest struct {
 	RateLimit       *VKRateLimit             `json:"rate_limit,omitempty"`
 	IsActive        *bool                    `json:"is_active,omitempty"`
 	CalendarAligned *bool                    `json:"calendar_aligned,omitempty"`
+	// No omitempty: Bifrost reads an omitted field as "unchanged" and null as "inherit".
+	DisableContentLogging *bool `json:"disable_content_logging"`
 }
 
 // CreateVirtualKey calls POST /api/governance/virtual-keys.
